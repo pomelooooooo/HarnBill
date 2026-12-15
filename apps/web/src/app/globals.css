@@ -1,0 +1,58 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --bg-canvas: #F6F7F6;
+    --bg-surface: #FFFFFF;
+    --text-primary: #141615;
+    --text-muted: #5A625B;
+    --brand-primary: #2EA63A;
+    --brand-lime: #6CE052;
+    --brand-dark: #141615;
+  }
+
+  body {
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-feature-settings: "tnum" on, "lnum" on;
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.tino-backdrop {
+  background: linear-gradient(135deg, #E3ECBF 0%, #C6D59E 50%, #A9BD80 100%);
+}
+
+.tino-green-grad {
+  background: linear-gradient(135deg, #6CE052 0%, #2EA63A 100%);
+}
+
+.tino-green-btn {
+  background: linear-gradient(135deg, #6BE050 0%, #31AA3D 100%);
+  box-shadow: 0 12px 26px -6px rgba(46, 166, 58, 0.5);
+}
+
+.tino-green-btn:hover {
+  filter: brightness(1.04);
+}
+
+.tino-phone-frame {
+  background: #F6F7F6;
+  box-shadow:
+    0 28px 60px -15px rgba(20, 28, 16, 0.28),
+    0 0 0 8px rgba(255, 255, 255, 0.45);
+}
+
+.tino-bar-hatch {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(255, 255, 255, 0.26),
+    rgba(255, 255, 255, 0.26) 4px,
+    transparent 4px,
+    transparent 8px
+  );
+}

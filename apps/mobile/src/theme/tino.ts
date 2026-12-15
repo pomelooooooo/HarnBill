@@ -1,0 +1,16 @@
+export const TINO_COLORS = {
+  bg: '#F6F7F6',
+  card: '#FFFFFF',
+  dark: '#141615',
+  capsule: '#181A18',
+  greenStart: '#6CE052',
+  greenEnd: '#2EA63A',
+  gold: '#F5D227',
+  mint: '#EAF9E6',
+  border: '#E5E7EB',
+  textPrimary: '#141615',
+  textSecondary: '#64748B',
+  textMuted: '#94A3B8',
+  danger: '#DC2626',
+  warning: '#D97706',
+} as const;

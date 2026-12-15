@@ -1,0 +1,61 @@
+{
+  "expo": {
+    "name": "HarnBill",
+    "slug": "harnbill",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "scheme": "harnbill",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.harnbill.app",
+      "infoPlist": {
+        "LSApplicationQueriesSchemes": [
+          "kplus",
+          "scbeasy",
+          "makebykbank",
+          "krungthainext",
+          "kma",
+          "bualuangmbanking",
+          "ttbtouch",
+          "mymo",
+          "truemoney"
+        ],
+        "NSPhotoLibraryUsageDescription": "HarnBill needs access to your photo library to save PromptPay QR codes and select receipt or slip images.",
+        "NSPhotoLibraryAddUsageDescription": "HarnBill saves PromptPay QR codes to your Photos so you can scan them in your Thai banking app.",
+        "NSCameraUsageDescription": "HarnBill uses your camera to photograph receipts for AI OCR bill splitting."
+      }
+    },
+    "android": {
+      "package": "com.harnbill.app",
+      "permissions": [
+        "CAMERA",
+        "READ_MEDIA_IMAGES",
+        "READ_EXTERNAL_STORAGE",
+        "WRITE_EXTERNAL_STORAGE"
+      ]
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Allow HarnBill to access your photos to save PromptPay QR codes.",
+          "savePhotosPermission": "Allow HarnBill to save PromptPay QR codes to your Photos.",
+          "isAccessMediaLocationEnabled": false
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow HarnBill to access your photos to scan receipts.",
+          "cameraPermission": "Allow HarnBill to use the camera to capture receipts."
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}
