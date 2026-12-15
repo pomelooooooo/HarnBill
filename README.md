@@ -8,6 +8,18 @@ A Thai-first bill splitting and payment tracking monorepo built with TypeScript,
 
 ---
 
+## ตัวอย่างหน้าจอแอป (App Screenshots)
+
+| เข้าสู่ระบบ (Google / LINE / Facebook & TH/EN) | หน้าหลัก Dashboard & ตัวกรองบิล | สร้างบิล (Equal / Itemized / AI OCR) |
+| :---: | :---: | :---: |
+| <img src="./docs/screenshots/login.png" width="240" alt="Login Screen" /> | <img src="./docs/screenshots/home.png" width="240" alt="Home Dashboard" /> | <img src="./docs/screenshots/create.png" width="240" alt="Create Bill" /> |
+
+| QR โปรไฟล์เชิญเพื่อน (`/invite/[code]`) | ตั้งค่าโปรไฟล์ PIN/Biometric & ประวัติบิล | แอนิเมชันจ่ายเงินสำเร็จ (`/p/[token]`) |
+| :---: | :---: | :---: |
+| <img src="./docs/screenshots/friend-qr.png" width="240" alt="Friend Profile QR" /> | <img src="./docs/screenshots/profile-history.png" width="240" alt="Profile Settings & Settled History" /> | <img src="./docs/screenshots/payment-success.png" width="240" alt="Payment Success Animation" /> |
+
+---
+
 ## ความสามารถหลัก (Features)
 
 - **Social Login & Multi-User Profile (`Google`, `LINE`, `Facebook`, Email)**:
