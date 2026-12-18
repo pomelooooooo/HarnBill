@@ -1,0 +1,62 @@
+.harnbill-loading-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: #ffffff;
+  opacity: 1;
+  transition: opacity 300ms ease-out;
+}
+
+.harnbill-loading-screen--hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.harnbill-runner-sprite {
+  --runner-size: 144px;
+  width: var(--runner-size);
+  height: var(--runner-size);
+  background-image: url("/images/harn-bill-runner-8f.png");
+  background-size: 800% 100%;
+  background-repeat: no-repeat;
+  background-position: 0 0;
+  animation: harnbill-run-8f 0.72s steps(8) infinite;
+}
+
+@keyframes harnbill-run-8f {
+  from {
+    background-position-x: 0;
+  }
+  to {
+    background-position-x: calc(-8 * var(--runner-size));
+  }
+}
+
+.harnbill-runner-fallback {
+  width: 144px;
+  height: 144px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  animation: harnbill-bounce 0.72s ease-in-out infinite alternate;
+}
+
+@keyframes harnbill-bounce {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(-10px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .harnbill-runner-sprite,
+  .harnbill-runner-fallback {
+    animation: none;
+    background-position: 0 0;
+  }
+}

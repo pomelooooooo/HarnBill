@@ -1,6 +1,8 @@
 import type { Metadata, Viewport } from "next";
 import { Noto_Sans_Thai, Plus_Jakarta_Sans } from "next/font/google";
 import { I18nProvider } from "@/components/I18nProvider";
+import { LoadingScreen } from "@/components/LoadingScreen";
+import "@/styles/loading-screen.css";
 import "./globals.css";
 
 const notoSansThai = Noto_Sans_Thai({
@@ -42,15 +44,21 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="th" className={`${notoSansThai.variable} ${plusJakarta.variable}`}>
+    <html
+      lang="th"
+      className={`${notoSansThai.variable} ${plusJakarta.variable} bg-[#141615]`}
+    >
       <body
-        className="min-h-[100dvh] w-full bg-[#F6F7F6] text-[#141615] antialiased overflow-x-hidden"
+        className="min-h-[100dvh] w-full bg-[#141615] text-[#141615] antialiased overflow-x-hidden"
         style={{
           fontFamily:
             "var(--font-thai), var(--font-sans), system-ui, -apple-system, sans-serif",
         }}
       >
-        <I18nProvider>{children}</I18nProvider>
+        <I18nProvider>
+          <LoadingScreen />
+          {children}
+        </I18nProvider>
       </body>
     </html>
   );

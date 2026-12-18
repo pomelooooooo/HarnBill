@@ -16,6 +16,10 @@ export function TinoAppFrame({
 }) {
   return (
     <div className={`flex min-h-[100dvh] w-full flex-col bg-[#F6F7F6] ${className}`}>
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-x-0 top-0 z-30 h-[env(safe-area-inset-top)] bg-[#141615]"
+      />
       {children}
     </div>
   );
