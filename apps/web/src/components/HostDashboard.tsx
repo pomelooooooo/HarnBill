@@ -27,7 +27,6 @@ import {
 } from "lucide-react";
 import {
   AVATAR_COLOR_PRESETS,
-  DEFAULT_FRIEND_ROSTER,
   RECURRING_SERVICES,
   SPLIT_RATIO_PRESETS,
   TAX_SC_PRESETS,
@@ -72,7 +71,6 @@ export interface HostDashboardProps {
   initialChannels: PaymentChannelRecord[];
   initialRecurringRules: RecurringRuleRecord[];
   currentUser?: UserProfile;
-  demoUsers?: UserProfile[];
   initialFriends?: FriendRecord[];
   storeMode?: "supabase" | "demo";
 }
@@ -159,7 +157,6 @@ export function HostDashboard({
   initialChannels,
   initialRecurringRules,
   currentUser: initialUser,
-  demoUsers = [],
   initialFriends = [],
 }: HostDashboardProps) {
   const { locale, syncLocale, t } = useI18n();
@@ -289,11 +286,6 @@ export function HostDashboard({
     for (const f of friendList) {
       if (!names.includes(f.displayName)) names.push(f.displayName);
     }
-    if (names.length < 2) {
-      for (const fallback of DEFAULT_FRIEND_ROSTER) {
-        if (!names.includes(fallback)) names.push(fallback);
-      }
-    }
     return names;
   };
 
@@ -321,13 +313,7 @@ export function HostDashboard({
     setFriendRoster((prev) => {
       const merged = [...base];
       for (const extra of prev) {
-        if (
-          extra &&
-          !merged.includes(extra) &&
-          !DEFAULT_FRIEND_ROSTER.includes(
-            extra as (typeof DEFAULT_FRIEND_ROSTER)[number],
-          )
-        ) {
+        if (extra && !merged.includes(extra)) {
           merged.push(extra);
         }
       }
@@ -1162,17 +1148,6 @@ export function HostDashboard({
     window.location.href = "/login";
   };
 
-  const handleQuickDemoSwitch = async (demoUserId: string) => {
-    const res = await fetch("/api/auth/login", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ demoUserId }),
-    });
-    if (res.ok) {
-      window.location.reload();
-    }
-  };
-
   // Tab 4: My QR Import (0-typing)
   const handleMyQrImport = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -1374,9 +1349,9 @@ export function HostDashboard({
       {/* TAB 1: HOME DASHBOARD (ACTIVE UNSETTLED BILLS ONLY) */}
       {/* ============================================================ */}
       {activeTab === "bills" && (
-        <div className="flex-1 pb-6">
-          {/* Dark Charcoal Hero */}
-          <div className="relative overflow-hidden bg-[#141615] px-5 pb-11 pt-5 text-white">
+        <div className="flex-1">
+          {/* Full-bleed Dark Charcoal Hero */}
+          <div className="relative w-full overflow-hidden bg-[#141615] px-4 pb-11 pt-[calc(1rem+env(safe-area-inset-top))] text-white">
             <div
               className="pointer-events-none absolute -right-8 -top-6 h-40 w-40 rounded-full opacity-35 blur-2xl"
               style={{
@@ -1385,8 +1360,9 @@ export function HostDashboard({
               }}
             />
 
-            {/* Top Bar: Avatar -> Tab 4 + QR + Lock + Eye */}
-            <div className="relative z-10 flex items-center justify-between gap-2">
+            <div className="relative z-10 mx-auto w-full max-w-5xl">
+              {/* Top Bar: Avatar -> Tab 4 + QR + Lock + Eye */}
+              <div className="flex items-center justify-between gap-2">
               <button
                 type="button"
                 onClick={() => setActiveTab("channels")}
@@ -1458,7 +1434,7 @@ export function HostDashboard({
             </div>
 
             {/* 2 Hero KPI Boxes: Owed to You vs You Owe */}
-            <div className="relative z-10 mt-5 grid grid-cols-2 gap-3">
+            <div className="mt-5 grid grid-cols-2 gap-3">
               <div className="rounded-2xl bg-white/8 p-3">
                 <div className="text-xs text-white/60">{t("home.kpiOwed")}</div>
                 {hideBalance ? (
@@ -1489,10 +1465,11 @@ export function HostDashboard({
                 )}
               </div>
             </div>
+            </div>
           </div>
 
           {/* Overlapping Main Feed */}
-          <div className="relative z-10 -mt-5 space-y-3 px-4">
+          <div className="relative z-10 -mt-5 mx-auto w-full max-w-5xl space-y-3 px-4 pb-[calc(6.75rem+env(safe-area-inset-bottom))]">
             {/* Collection Dynamics Green Card */}
             <div className="tino-green-grad rounded-[24px] p-3.5 text-[#141615] shadow-md">
               <div className="flex items-center justify-between text-xs font-extrabold">
@@ -1581,7 +1558,7 @@ export function HostDashboard({
                 </div>
               </div>
             ) : (
-              <div className="space-y-3">
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2 md:gap-4">
                 {visibleActiveBills.map((bill) => {
                   const direction = getBillDirection(bill, user);
                   const isOwner = direction === "OWED";
@@ -1805,11 +1782,12 @@ export function HostDashboard({
       {/* TAB 2: SPLIT THE BILL (CREATE + AI OCR) */}
       {/* ============================================================ */}
       {activeTab === "create" && (
-        <form onSubmit={handleCreateBill} className="flex-1 pb-6">
-          <div className="bg-[#141615] px-5 pb-6 pt-5 text-white">
-            <div className="text-xs font-semibold text-white/60">
-              {t("create.headerSub")}
-            </div>
+        <form onSubmit={handleCreateBill} className="flex-1">
+          <div className="w-full bg-[#141615] px-4 pb-6 pt-[calc(1rem+env(safe-area-inset-top))] text-white">
+            <div className="mx-auto w-full max-w-5xl">
+              <div className="text-xs font-semibold text-white/60">
+                {t("create.headerSub")}
+              </div>
             <input
               type="text"
               required
@@ -1914,9 +1892,10 @@ export function HostDashboard({
                 </span>
               </button>
             </div>
+            </div>
           </div>
 
-          <div className="space-y-4 px-4 pt-4">
+          <div className="mx-auto w-full max-w-5xl space-y-4 px-4 pt-4 pb-[calc(6.75rem+env(safe-area-inset-bottom))]">
             {/* 4-Column Circular Avatar Grid + Friend QR Invite Button */}
             <section className="rounded-[26px] border border-[#E5E8E5] bg-white p-4 shadow-xs">
               <div className="mb-3 flex items-center justify-between gap-2">
@@ -2187,9 +2166,9 @@ export function HostDashboard({
       {/* TAB 3: RECURRING MONTHLY BILLS */}
       {/* ============================================================ */}
       {activeTab === "recurring" && (
-        <div className="flex-1 pb-6">
-          <div className="bg-[#141615] px-5 pb-6 pt-5 text-white">
-            <div className="flex items-center justify-between">
+        <div className="flex-1">
+          <div className="w-full bg-[#141615] px-4 pb-6 pt-[calc(1rem+env(safe-area-inset-top))] text-white">
+            <div className="mx-auto flex w-full max-w-5xl items-center justify-between">
               <div>
                 <div className="text-xs font-semibold text-white/60">
                   {t("rec.headerSub")}
@@ -2209,7 +2188,7 @@ export function HostDashboard({
             </div>
           </div>
 
-          <div className="space-y-4 px-4 pt-4">
+          <div className="mx-auto w-full max-w-5xl space-y-4 px-4 pt-4 pb-[calc(6.75rem+env(safe-area-inset-bottom))]">
             {/* 8-Service Logo Grid */}
             <section className="rounded-[26px] border border-[#E5E8E5] bg-white p-4 shadow-xs">
               <div className="mb-3 text-xs font-extrabold text-[#141615]">
@@ -2238,7 +2217,7 @@ export function HostDashboard({
             </section>
 
             {/* Rules List */}
-            <div className="space-y-3">
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 md:gap-4">
               {rules.map((rule) => {
                 const svc = rule.serviceId
                   ? RECURRING_SERVICES.find((s) => s.id === rule.serviceId)
@@ -2379,81 +2358,51 @@ export function HostDashboard({
       {/* TAB 4: PROFILE + TH/EN + FRIEND QR + PIN/BIO + HISTORY + CHANNELS */}
       {/* ============================================================ */}
       {activeTab === "channels" && (
-        <div className="flex-1 pb-6">
-          {/* (1) Dark Charcoal Profile Header + TH|EN + Logout */}
-          <div className="bg-[#141615] px-5 pb-10 pt-5 text-white">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-lg font-black tracking-tight text-white">
-                {t("prof.title")}
-              </h2>
-              <div className="flex items-center gap-2">
-                <LocalePill />
-                <button
-                  type="button"
-                  onClick={() => void handleLogout()}
-                  className="inline-flex items-center gap-1 rounded-full border border-rose-400/40 bg-rose-500/15 px-2.5 py-1 text-[11px] font-bold text-rose-300 transition hover:bg-rose-500/25"
+        <div className="flex-1">
+          {/* (1) Full-bleed Dark Charcoal Profile Header + TH|EN + Logout */}
+          <div className="w-full bg-[#141615] px-4 pb-10 pt-[calc(1rem+env(safe-area-inset-top))] text-white">
+            <div className="mx-auto w-full max-w-5xl">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-lg font-black tracking-tight text-white">
+                  {t("prof.title")}
+                </h2>
+                <div className="flex items-center gap-2">
+                  <LocalePill />
+                  <button
+                    type="button"
+                    onClick={() => void handleLogout()}
+                    className="inline-flex items-center gap-1 rounded-full border border-rose-400/40 bg-rose-500/15 px-2.5 py-1 text-[11px] font-bold text-rose-300 transition hover:bg-rose-500/25"
+                  >
+                    <LogOut size={12} />
+                    <span>{t("prof.logout")}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="mt-4 flex items-center gap-3.5">
+                <div
+                  style={{ backgroundColor: editAvatarColor || "#2EA63A" }}
+                  className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full text-xl font-black text-white ring-2 ring-white/25"
                 >
-                  <LogOut size={12} />
-                  <span>{t("prof.logout")}</span>
-                </button>
-              </div>
-            </div>
-
-            <div className="mt-4 flex items-center gap-3.5">
-              <div
-                style={{ backgroundColor: editAvatarColor || "#2EA63A" }}
-                className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full text-xl font-black text-white ring-2 ring-white/25"
-              >
-                {getAvatarInitial(editName || user.displayName)}
-              </div>
-              <div className="min-w-0">
-                <div className="truncate text-base font-black text-white">
-                  {user.displayName}
+                  {getAvatarInitial(editName || user.displayName)}
                 </div>
-                <div className="truncate text-xs text-white/60">
-                  {user.email} •{" "}
-                  <span className="uppercase">{user.authProvider}</span>
-                </div>
-                <div className="mt-1 inline-flex items-center gap-1.5 rounded-full bg-[#6CE052]/20 px-2.5 py-0.5 text-[11px] font-bold text-[#6CE052]">
-                  <span>ID: {user.friendCode}</span>
+                <div className="min-w-0">
+                  <div className="truncate text-base font-black text-white">
+                    {user.displayName}
+                  </div>
+                  <div className="truncate text-xs text-white/60">
+                    {user.email} •{" "}
+                    <span className="uppercase">{user.authProvider}</span>
+                  </div>
+                  <div className="mt-1 inline-flex items-center gap-1.5 rounded-full bg-[#6CE052]/20 px-2.5 py-0.5 text-[11px] font-bold text-[#6CE052]">
+                    <span>ID: {user.friendCode}</span>
+                  </div>
                 </div>
               </div>
             </div>
-
-            {/* Optional Quick Demo Account Switcher */}
-            {demoUsers.length > 1 && (
-              <div className="mt-4 border-t border-white/10 pt-3">
-                <div className="mb-1.5 text-[10px] font-bold text-white/55">
-                  {t("prof.switchAccount")}
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {demoUsers.map((du) => {
-                    const isCurrent = du.id === user.id;
-                    return (
-                      <button
-                        key={du.id}
-                        type="button"
-                        disabled={isCurrent}
-                        onClick={() => void handleQuickDemoSwitch(du.id)}
-                        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-extrabold transition ${
-                          isCurrent
-                            ? "bg-[#6CE052] text-[#141615]"
-                            : "bg-white/10 text-white/80 hover:bg-white/20"
-                        }`}
-                      >
-                        <span>{du.displayName}</span>
-                        <span className="text-[9px] uppercase opacity-75">
-                          ({du.authProvider})
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
           </div>
 
-          <div className="-mt-6 space-y-3.5 px-4">
+          <div className="-mt-6 mx-auto grid w-full max-w-5xl grid-cols-1 gap-3.5 px-4 pb-[calc(6.75rem+env(safe-area-inset-bottom))] md:grid-cols-2 md:gap-4">
             {/* (2) Friend QR & Invite Link + Friends List */}
             <section className="rounded-[24px] border border-[#E5E8E5] bg-white p-4 shadow-xs">
               <div className="flex items-center justify-between gap-2">

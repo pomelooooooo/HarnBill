@@ -21,13 +21,19 @@ export const metadata: Metadata = {
   title: "HarnBill (หารบิล) — แชร์บิล PromptPay อัจฉริยะ",
   description:
     "หารบิลค่าอาหาร ค่าห้อง รายเดือน พร้อมสร้าง PromptPay QR ยอดเป๊ะ เปิดแอปธนาคารจ่าย 1-Tap และตรวจสลิปอัตโนมัติ",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "black-translucent",
+    title: "HarnBill",
+  },
 };
 
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   maximumScale: 1,
-  themeColor: "#0d9488",
+  viewportFit: "cover",
+  themeColor: "#141615",
 };
 
 export default function RootLayout({
@@ -38,7 +44,7 @@ export default function RootLayout({
   return (
     <html lang="th" className={`${notoSansThai.variable} ${plusJakarta.variable}`}>
       <body
-        className="min-h-screen bg-[#f6f8fb] text-slate-900 antialiased"
+        className="min-h-[100dvh] w-full bg-[#F6F7F6] text-[#141615] antialiased overflow-x-hidden"
         style={{
           fontFamily:
             "var(--font-thai), var(--font-sans), system-ui, -apple-system, sans-serif",

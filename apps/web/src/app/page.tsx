@@ -4,7 +4,6 @@ import {
   getStoreMode,
   listBillsForUser,
   listChannelsForUser,
-  listDemoUsers,
   listFriendsForUser,
   listRecurringRulesForUser,
 } from "@/lib/store";
@@ -18,7 +17,6 @@ export default async function HomePage() {
     redirect("/login");
   }
 
-  const demoUsers = listDemoUsers();
   const initialFriends = listFriendsForUser(user.id);
   const initialBills = listBillsForUser(user);
   const initialChannels = listChannelsForUser(user.id);
@@ -27,7 +25,6 @@ export default async function HomePage() {
   return (
     <HostDashboard
       currentUser={user}
-      demoUsers={demoUsers}
       initialFriends={initialFriends}
       initialBills={initialBills}
       initialChannels={initialChannels}

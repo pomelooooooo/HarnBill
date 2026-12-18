@@ -48,13 +48,11 @@ import {
   getFriends,
   getPaymentChannels,
   getSettledBills,
-  listDemoUsers,
   logout,
   removeFriend,
   removePaymentChannel,
   setDefaultPayerBank,
   setDefaultPaymentChannel,
-  switchDemoUser,
   updateProfile,
   type BillRecord,
   type PaymentChannel,
@@ -150,14 +148,6 @@ export default function SettingsScreen() {
     setPinConfigured(false);
   };
 
-  const handleSwitchDemo = async (userId: string) => {
-    const next = switchDemoUser(userId);
-    if (next) {
-      setLocale(next.preferredLocale);
-      await loadAll();
-    }
-  };
-
   const handleLogout = () => {
     logout();
     router.replace('/login');
@@ -211,8 +201,6 @@ export default function SettingsScreen() {
     Alert.alert(t('toast.channelSaved'));
   };
 
-  const demoUsers = listDemoUsers();
-
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       {/* 1. Profile Header Card */}
@@ -245,27 +233,8 @@ export default function SettingsScreen() {
           <LocalePill dark />
         </View>
 
-        {/* Demo Switcher + Logout */}
+        {/* Logout */}
         <View style={styles.demoSwitchRow}>
-          {demoUsers.map((du) => {
-            const active = du.id === user?.id;
-            return (
-              <Pressable
-                key={du.id}
-                onPress={() => handleSwitchDemo(du.id)}
-                style={[styles.demoPill, active && styles.demoPillActive]}
-              >
-                <Text
-                  style={[
-                    styles.demoPillText,
-                    active && styles.demoPillTextActive,
-                  ]}
-                >
-                  {du.displayName}
-                </Text>
-              </Pressable>
-            );
-          })}
           <Pressable onPress={handleLogout} style={styles.logoutBtn}>
             <LogOut size={14} color="#FCA5A5" />
             <Text style={styles.logoutText}>{t('auth.logout')}</Text>

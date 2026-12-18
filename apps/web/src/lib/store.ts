@@ -842,19 +842,6 @@ export function upsertExternalUser(
   };
   state.users.push(created);
 
-  const hasChannel = state.channels.some((c) => c.ownerUserId === profile.id);
-  if (!hasChannel) {
-    state.channels.push({
-      id: `ch-${randomToken(4)}`,
-      ownerUserId: profile.id,
-      label: `พร้อมเพย์ ${created.displayName}`,
-      target: "0812345678",
-      payeeName: created.displayName,
-      bankCode: created.defaultPayerBankCode || "KBANK",
-      isDefault: true,
-    });
-  }
-
   return toPublicProfile(created);
 }
 
@@ -1113,10 +1100,7 @@ export function acceptInvite(
 // ============================================================================
 
 export function listChannelsForUser(userId: string): PaymentChannelRecord[] {
-  const state = getDemoState();
-  const owned = state.channels.filter((c) => c.ownerUserId === userId);
-  if (owned.length > 0) return owned;
-  return state.channels.filter((c) => c.ownerUserId === "user-nut");
+  return getDemoState().channels.filter((c) => c.ownerUserId === userId);
 }
 
 export async function listChannels(

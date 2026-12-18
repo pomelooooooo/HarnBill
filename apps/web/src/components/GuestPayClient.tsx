@@ -442,8 +442,8 @@ export function GuestPayClient({
         }
       />
 
-      {/* Dark Charcoal Header */}
-      <header className="relative overflow-hidden bg-[#141615] px-5 pb-7 pt-5 text-white">
+      {/* Full-bleed Dark Charcoal Header */}
+      <header className="relative w-full overflow-hidden bg-[#141615] px-4 pb-7 pt-[calc(1rem+env(safe-area-inset-top))] text-white">
         <div
           className="pointer-events-none absolute -right-10 -top-10 h-44 w-44 rounded-full opacity-35 blur-2xl"
           style={{
@@ -451,7 +451,8 @@ export function GuestPayClient({
           }}
         />
 
-        <div className="relative z-10 flex items-center justify-between gap-2">
+        <div className="relative z-10 mx-auto w-full max-w-2xl">
+          <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
             <Link
               href="/"
@@ -487,72 +488,73 @@ export function GuestPayClient({
                     total: bill.shares.length,
                   })}
             </span>
-          </div>
-        </div>
-
-        <div className="relative z-10 mt-4">
-          <div className="text-xs font-medium text-white/60">
-            {bill.title} • {bill.payeeName} ({maskedTarget})
-          </div>
-          {activeShare ? (
-            <div className="mt-1.5 flex items-baseline justify-between gap-2">
-              <SplitAmountText
-                satang={activeShare.amountSatang}
-                className="text-[36px] font-black leading-none text-white"
-              />
-              <span className="text-xs font-semibold text-white/60">
-                {t("guest.billTotal", {
-                  amount: formatThb(bill.grandTotalSatang),
-                })}
-              </span>
             </div>
-          ) : null}
-        </div>
+          </div>
 
-        {/* Circular Avatar Switcher */}
-        <div className="relative z-10 mt-5 flex gap-3 overflow-x-auto pb-1">
-          {bill.shares.map((share) => {
-            const isSelected = share.id === activeShare?.id;
-            const isPaid = share.status === "PAID";
-            return (
-              <button
-                key={share.id}
-                type="button"
-                onClick={() => {
-                  setSelectedShareId(share.id);
-                  setSlipResult(null);
-                }}
-                className="flex shrink-0 flex-col items-center gap-1.5"
-              >
-                <div
-                  className={`relative flex h-11 w-11 items-center justify-center rounded-full text-sm font-black transition ${
-                    isSelected
-                      ? "bg-[#6CE052] text-[#141615] ring-2 ring-[#6CE052] ring-offset-2 ring-offset-[#141615]"
-                      : "bg-white/12 text-white hover:bg-white/20"
-                  }`}
-                >
-                  {getAvatarInitial(share.participantName)}
-                  {isPaid && (
-                    <span className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-[#2EA63A] text-white ring-2 ring-[#141615]">
-                      <Check size={9} strokeWidth={3} />
-                    </span>
-                  )}
-                </div>
-                <span
-                  className={`max-w-[58px] truncate text-[11px] font-semibold ${
-                    isSelected ? "text-[#6CE052]" : "text-white/65"
-                  }`}
-                >
-                  {share.participantName}
+          <div className="mt-4">
+            <div className="text-xs font-medium text-white/60">
+              {bill.title} • {bill.payeeName} ({maskedTarget})
+            </div>
+            {activeShare ? (
+              <div className="mt-1.5 flex items-baseline justify-between gap-2">
+                <SplitAmountText
+                  satang={activeShare.amountSatang}
+                  className="text-[36px] font-black leading-none text-white"
+                />
+                <span className="text-xs font-semibold text-white/60">
+                  {t("guest.billTotal", {
+                    amount: formatThb(bill.grandTotalSatang),
+                  })}
                 </span>
-              </button>
-            );
-          })}
+              </div>
+            ) : null}
+          </div>
+
+          {/* Circular Avatar Switcher */}
+          <div className="mt-5 flex gap-3 overflow-x-auto pb-1">
+            {bill.shares.map((share) => {
+              const isSelected = share.id === activeShare?.id;
+              const isPaid = share.status === "PAID";
+              return (
+                <button
+                  key={share.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedShareId(share.id);
+                    setSlipResult(null);
+                  }}
+                  className="flex shrink-0 flex-col items-center gap-1.5"
+                >
+                  <div
+                    className={`relative flex h-11 w-11 items-center justify-center rounded-full text-sm font-black transition ${
+                      isSelected
+                        ? "bg-[#6CE052] text-[#141615] ring-2 ring-[#6CE052] ring-offset-2 ring-offset-[#141615]"
+                        : "bg-white/12 text-white hover:bg-white/20"
+                    }`}
+                  >
+                    {getAvatarInitial(share.participantName)}
+                    {isPaid && (
+                      <span className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-[#2EA63A] text-white ring-2 ring-[#141615]">
+                        <Check size={9} strokeWidth={3} />
+                      </span>
+                    )}
+                  </div>
+                  <span
+                    className={`max-w-[58px] truncate text-[11px] font-semibold ${
+                      isSelected ? "text-[#6CE052]" : "text-white/65"
+                    }`}
+                  >
+                    {share.participantName}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 space-y-4 px-4 pb-8 pt-4">
+      <main className="mx-auto w-full max-w-2xl flex-1 space-y-4 px-4 pb-[calc(2.5rem+env(safe-area-inset-bottom))] pt-4">
         {/* LINE In-App Browser Warning */}
         {isLineBrowser && (
           <div className="rounded-2xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-900">

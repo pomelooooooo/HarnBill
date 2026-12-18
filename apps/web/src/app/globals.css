@@ -11,8 +11,12 @@
     --brand-dark: #141615;
   }
 
+  html,
   body {
-    background-color: var(--bg-canvas);
+    min-height: 100dvh;
+    width: 100%;
+    overflow-x: hidden;
+    background-color: #F6F7F6;
     color: var(--text-primary);
     font-feature-settings: "tnum" on, "lnum" on;
     -webkit-font-smoothing: antialiased;

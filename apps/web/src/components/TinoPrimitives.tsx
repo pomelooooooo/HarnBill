@@ -15,12 +15,8 @@ export function TinoAppFrame({
   className?: string;
 }) {
   return (
-    <div className="min-h-screen w-full bg-[#F6F7F6] sm:tino-backdrop sm:px-4 sm:py-6">
-      <div
-        className={`mx-auto flex min-h-screen w-full max-w-[430px] flex-col overflow-hidden bg-[#F6F7F6] sm:min-h-[820px] sm:rounded-[38px] sm:tino-phone-frame ${className}`}
-      >
-        {children}
-      </div>
+    <div className={`flex min-h-[100dvh] w-full flex-col bg-[#F6F7F6] ${className}`}>
+      {children}
     </div>
   );
 }
@@ -71,9 +67,9 @@ export function TinoBottomNav<T extends string>({
   return (
     <nav
       aria-label="Primary Navigation"
-      className="sticky bottom-0 z-30 mt-auto border-t border-[#E5E8E5] bg-white/95 px-3 pb-3 pt-2 backdrop-blur"
+      className="fixed bottom-0 inset-x-0 z-40 border-t border-[#E5E8E5] bg-white/95 px-3 pt-2 pb-[calc(0.625rem+env(safe-area-inset-bottom))] backdrop-blur-md shadow-[0_-6px_24px_rgba(20,22,21,0.06)]"
     >
-      <div className="grid grid-cols-4 items-end gap-1">
+      <div className="mx-auto grid max-w-2xl grid-cols-4 items-end gap-1">
         {items.map((item) => {
           const active = item.id === activeId;
           return (

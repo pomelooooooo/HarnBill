@@ -11,20 +11,14 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import {
-  listDemoUsers,
   loginWithEmail,
   oauthLogin,
   registerWithEmail,
-  switchDemoUser,
   updateProfile,
 } from '@/lib/api';
 import { LocalePill, useI18n } from '@/lib/i18n';
 import { PinLockModal } from '@/components/PinLockModal';
 import { TINO_COLORS } from '@/theme/tino';
-
-function getAvatarInitial(name: string): string {
-  return Array.from(name.trim())[0]?.toUpperCase() ?? '?';
-}
 
 export default function LoginScreen() {
   const router = useRouter();
@@ -33,11 +27,10 @@ export default function LoginScreen() {
 
   const [tab, setTab] = useState<'login' | 'register'>('login');
   const [displayName, setDisplayName] = useState('');
-  const [email, setEmail] = useState('nut@harnbill.app');
-  const [password, setPassword] = useState('123456');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
 
   const [pinSetupUserId, setPinSetupUserId] = useState<string | null>(null);
-  const demoUsers = listDemoUsers();
 
   const finishLogin = (userId: string, needsPin: boolean) => {
     if (needsPin) {
@@ -72,13 +65,6 @@ export default function LoginScreen() {
         return;
       }
       finishLogin(res.user.id, true);
-    }
-  };
-
-  const handleDemoUser = (userId: string) => {
-    const u = switchDemoUser(userId);
-    if (u) {
-      router.replace('/(tabs)');
     }
   };
 
@@ -199,38 +185,6 @@ export default function LoginScreen() {
             {tab === 'login' ? t('auth.submitLogin') : t('auth.submitRegister')}
           </Text>
         </Pressable>
-      </View>
-
-      {/* 1-Tap Demo Switcher */}
-      <View style={styles.card}>
-        <Text style={styles.sectionTitle}>{t('auth.demoSwitchTitle')}</Text>
-        <Text style={styles.hint}>{t('auth.demoSwitchHint')}</Text>
-        <View style={styles.demoRow}>
-          {demoUsers.map((u) => (
-            <Pressable
-              key={u.id}
-              onPress={() => handleDemoUser(u.id)}
-              style={styles.demoChip}
-            >
-              <View
-                style={[
-                  styles.demoAvatar,
-                  { backgroundColor: u.avatarColor },
-                ]}
-              >
-                <Text style={styles.demoAvatarText}>
-                  {getAvatarInitial(u.displayName)}
-                </Text>
-              </View>
-              <Text style={styles.demoName} numberOfLines={1}>
-                {u.displayName}
-              </Text>
-              <Text style={styles.demoProvider}>
-                {u.authProvider.toUpperCase()}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
       </View>
 
       {/* First-login PIN Setup Prompt */}

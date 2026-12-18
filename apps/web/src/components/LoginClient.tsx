@@ -2,28 +2,26 @@
 
 import { useEffect, useState } from "react";
 import { Lock } from "lucide-react";
-import type { AuthProvider, UserProfile } from "@harnbill/core";
+import type { AuthProvider } from "@harnbill/core";
 import { LocalePill, useI18n } from "@/components/I18nProvider";
-import { TinoAppFrame, getAvatarInitial } from "@/components/TinoPrimitives";
+import { TinoAppFrame } from "@/components/TinoPrimitives";
 
 export interface LoginClientProps {
   nextPath?: string;
-  demoUsers?: UserProfile[];
   storeMode?: "supabase" | "demo";
   error?: string | null;
 }
 
 export function LoginClient({
   nextPath = "/",
-  demoUsers = [],
   error: initialError = null,
 }: LoginClientProps) {
   const { locale, t } = useI18n();
   const [effectiveNext, setEffectiveNext] = useState<string>(nextPath || "/");
   const [authTab, setAuthTab] = useState<"login" | "register">("login");
   const [displayName, setDisplayName] = useState("");
-  const [email, setEmail] = useState("nut@harnbill.app");
-  const [password, setPassword] = useState("123456");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(initialError);
 
@@ -57,28 +55,6 @@ export function LoginClient({
     setErrorMsg(null);
     const target = `/api/auth/oauth/${provider}?next=${encodeURIComponent(effectiveNext)}`;
     window.location.href = target;
-  };
-
-  const handleDemoUserSwitch = async (demoUserId: string) => {
-    setSubmitting(true);
-    setErrorMsg(null);
-    try {
-      const res = await fetch("/api/auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ demoUserId }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && data.user) {
-        navigateAfterLogin(effectiveNext, Boolean(data.needsPinSetup));
-      } else {
-        setErrorMsg(data.error ?? t("login.failed"));
-        setSubmitting(false);
-      }
-    } catch {
-      setErrorMsg(t("login.failed"));
-      setSubmitting(false);
-    }
   };
 
   const handleEmailSubmit = async (e: React.FormEvent) => {
@@ -124,10 +100,17 @@ export function LoginClient({
     }
   };
 
+  const resolvedErrorMsg =
+    errorMsg === "line_not_configured"
+      ? locale === "en"
+        ? "LINE Login is not configured yet. Please sign in with Google, Facebook, or Email."
+        : "LINE Login ยังไม่เปิดใช้งาน กรุณาเข้าสู่ระบบด้วย Google, Facebook หรืออีเมล"
+      : errorMsg;
+
   return (
     <TinoAppFrame>
-      {/* Dark Charcoal Hero */}
-      <header className="relative overflow-hidden bg-[#141615] px-6 pb-10 pt-6 text-white">
+      {/* Full-bleed Dark Charcoal Hero */}
+      <header className="relative w-full overflow-hidden bg-[#141615] px-4 pb-10 pt-[calc(1.25rem+env(safe-area-inset-top))] text-white">
         <div
           className="pointer-events-none absolute -right-10 -top-10 h-44 w-44 rounded-full opacity-35 blur-2xl"
           style={{
@@ -135,28 +118,30 @@ export function LoginClient({
           }}
         />
 
-        <div className="relative z-10 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="tino-green-grad flex h-10 w-10 items-center justify-center rounded-2xl text-xl font-black text-white shadow-md">
-              ฿
+        <div className="relative z-10 mx-auto w-full max-w-md">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2.5">
+              <div className="tino-green-grad flex h-10 w-10 items-center justify-center rounded-2xl text-xl font-black text-white shadow-md">
+                ฿
+              </div>
+              <div>
+                <h1 className="text-lg font-black tracking-tight text-white">
+                  HarnBill
+                </h1>
+                <p className="text-[11px] text-white/60">{t("app.tagline")}</p>
+              </div>
             </div>
-            <div>
-              <h1 className="text-lg font-black tracking-tight text-white">
-                HarnBill
-              </h1>
-              <p className="text-[11px] text-white/60">{t("app.tagline")}</p>
-            </div>
+
+            <LocalePill />
           </div>
 
-          <LocalePill />
+          <p className="mt-4 text-xs leading-relaxed text-white/75">
+            {t("login.heroDesc")}
+          </p>
         </div>
-
-        <p className="relative z-10 mt-4 text-xs leading-relaxed text-white/75">
-          {t("login.heroDesc")}
-        </p>
       </header>
 
-      <main className="relative z-10 -mt-6 flex-1 space-y-3.5 px-5 pb-8">
+      <main className="relative z-10 -mt-6 mx-auto w-full max-w-md flex-1 space-y-3.5 px-4 pb-[calc(2rem+env(safe-area-inset-bottom))]">
         {/* Social OAuth + Email Card */}
         <section className="rounded-[26px] border border-[#E5E8E5] bg-white p-4 shadow-xs">
           <h2 className="mb-3 text-center text-xs font-extrabold text-[#141615]">
@@ -299,9 +284,9 @@ export function LoginClient({
               className="w-full rounded-xl border border-[#E2E5E2] bg-[#F6F7F6] px-3 py-2 text-xs font-bold text-[#141615] focus:border-[#2EA63A] focus:outline-none"
             />
 
-            {errorMsg && (
+            {resolvedErrorMsg && (
               <p className="rounded-xl bg-rose-50 px-3 py-2 text-xs font-bold text-rose-600">
-                {errorMsg}
+                {resolvedErrorMsg}
               </p>
             )}
 
@@ -318,39 +303,6 @@ export function LoginClient({
             </button>
           </form>
         </section>
-
-        {/* 1-Tap Demo Profile Switcher */}
-        {demoUsers.length > 0 && (
-          <section className="rounded-[24px] border border-[#E5E8E5] bg-white p-3.5 shadow-xs">
-            <div className="mb-2.5 text-[11px] font-extrabold text-[#5A625B]">
-              {t("login.demoTitle")}
-            </div>
-            <div className="grid grid-cols-3 gap-2">
-              {demoUsers.map((u) => (
-                <button
-                  key={u.id}
-                  type="button"
-                  disabled={submitting}
-                  onClick={() => void handleDemoUserSwitch(u.id)}
-                  className="flex flex-col items-center gap-1 rounded-2xl border border-[#E5E8E5] bg-[#F6F7F6]/70 p-2.5 text-center transition hover:border-[#2EA63A] hover:bg-[#EAF9E6]"
-                >
-                  <span
-                    style={{ backgroundColor: u.avatarColor || "#2EA63A" }}
-                    className="flex h-9 w-9 items-center justify-center rounded-full text-xs font-black text-white"
-                  >
-                    {getAvatarInitial(u.displayName)}
-                  </span>
-                  <span className="max-w-full truncate text-xs font-extrabold text-[#141615]">
-                    {u.displayName}
-                  </span>
-                  <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold uppercase text-[#5A625B]">
-                    {u.authProvider}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </section>
-        )}
 
         {/* Security Feature Highlight Card */}
         <div className="flex w-full items-center justify-between rounded-[22px] bg-[#181A18] px-4 py-3 text-left text-white shadow-sm">

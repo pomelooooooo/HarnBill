@@ -120,14 +120,14 @@ export function InviteAcceptClient({
 
   return (
     <TinoAppFrame>
-      <header className="relative overflow-hidden bg-[#141615] px-5 pb-9 pt-5 text-white">
+      <header className="relative w-full overflow-hidden bg-[#141615] px-4 pb-9 pt-[calc(1rem+env(safe-area-inset-top))] text-white">
         <div
           className="pointer-events-none absolute -right-8 -top-8 h-40 w-40 rounded-full opacity-35 blur-2xl"
           style={{
             background: "radial-gradient(circle, #6CE052 0%, transparent 70%)",
           }}
         />
-        <div className="relative z-10 flex items-center justify-between">
+        <div className="relative z-10 mx-auto flex w-full max-w-2xl items-center justify-between">
           <div className="flex items-center gap-2.5">
             <Link
               href="/"
@@ -147,7 +147,7 @@ export function InviteAcceptClient({
         </div>
       </header>
 
-      <main className="relative z-10 -mt-5 flex-1 space-y-4 px-5 pb-8">
+      <main className="relative z-10 -mt-5 mx-auto w-full max-w-2xl flex-1 space-y-4 px-4 pb-[calc(2.5rem+env(safe-area-inset-bottom))]">
         {loadingInvite ? (
           <div className="rounded-[26px] border border-[#E5E8E5] bg-white p-8 text-center text-xs font-bold text-[#5A625B] shadow-xs">
             Loading...
