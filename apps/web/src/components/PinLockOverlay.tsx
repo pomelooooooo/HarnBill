@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { Fingerprint, X } from "lucide-react";
 import type { UserProfile } from "@harnbill/core";
 import { useI18n } from "@/components/I18nProvider";
@@ -128,6 +129,7 @@ export interface PinLockOverlayProps {
   currentUser?: UserProfile | null;
   biometricEnabled?: boolean;
   skippable?: boolean;
+  mandatory?: boolean;
   onClose: () => void;
   onSuccess?: (
     mode: "setup" | "unlock",
@@ -157,16 +159,22 @@ export function PinLockOverlay({
   currentUser,
   biometricEnabled = false,
   skippable = true,
+  mandatory = false,
   onClose,
   onSuccess,
 }: PinLockOverlayProps) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
+  const [mounted, setMounted] = useState(false);
   const [pinBuffer, setPinBuffer] = useState("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [shaking, setShaking] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [platformSupported, setPlatformSupported] = useState(false);
   const [enableBioOnSetup, setEnableBioOnSetup] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -300,13 +308,46 @@ export function PinLockOverlay({
       } else if (e.key === "Backspace") {
         e.preventDefault();
         pressKey("⌫");
-      } else if (e.key === "Escape" && (mode === "setup" || skippable)) {
+      } else if (e.key === "Escape" && !mandatory && (mode === "setup" || skippable)) {
         onClose();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, pressKey, mode, skippable, onClose]);
+  }, [open, pressKey, mode, skippable, mandatory, onClose]);
+
+  const handleBiometricSetupOnly = async () => {
+    if (!currentUser) {
+      setErrorMsg(t("pin.bioUnavailable"));
+      return;
+    }
+    setSubmitting(true);
+    setErrorMsg(null);
+    try {
+      const registered = await registerWebAuthnPlatformCredential(currentUser);
+      if (!registered) {
+        setErrorMsg(t("pin.bioUnavailable"));
+        return;
+      }
+      const res = await fetch("/api/auth/pin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "toggleBiometric",
+          biometricEnabled: true,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.ok !== false) {
+        onSuccess?.("setup", data.user, true);
+        onClose();
+      } else {
+        setErrorMsg(data.error ?? t("pin.bioUnavailable"));
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   const handleBiometricUnlock = async () => {
     if (!currentUser) {
@@ -332,15 +373,15 @@ export function PinLockOverlay({
     }
   };
 
-  if (!open) return null;
+  if (!mounted || !open) return null;
 
-  const canClose = mode === "setup" || skippable;
+  const canClose = !mandatory && (mode === "setup" || skippable);
 
-  return (
+  return createPortal(
     <div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#141615]/92 p-4 backdrop-blur-md"
+      className="fixed inset-0 z-[9999] flex items-center justify-center overflow-y-auto bg-[#141615]/92 p-4 backdrop-blur-md"
     >
       <style>{`
         @keyframes hbPinShake {
@@ -407,20 +448,34 @@ export function PinLockOverlay({
           <p className="mt-2.5 text-xs font-bold text-rose-400">{errorMsg}</p>
         )}
 
-        {/* Setup Biometric Checkbox */}
+        {/* Setup Biometric Options */}
         {mode === "setup" && platformSupported && (
-          <button
-            type="button"
-            onClick={() => setEnableBioOnSetup((v) => !v)}
-            className={`mt-4 inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-[11px] font-extrabold transition ${
-              enableBioOnSetup
-                ? "border-[#6CE052] bg-[#6CE052]/20 text-[#6CE052]"
-                : "border-white/15 bg-white/5 text-white/70"
-            }`}
-          >
-            <Fingerprint size={14} />
-            <span>{t("pin.enableBioOnSetup")}</span>
-          </button>
+          <div className="mt-4 flex flex-col items-center gap-2">
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() => void handleBiometricSetupOnly()}
+              className="inline-flex items-center gap-2 rounded-full border border-[#6CE052]/40 bg-[#6CE052]/15 px-4 py-2 text-xs font-extrabold text-[#6CE052] transition hover:bg-[#6CE052]/25"
+            >
+              <Fingerprint size={16} />
+              <span>
+                {locale === "en"
+                  ? "Use Face ID / Touch ID instead"
+                  : "ตั้งค่า Face ID / ลายนิ้วมือ ทันที"}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setEnableBioOnSetup((v) => !v)}
+              className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-[11px] font-bold transition ${
+                enableBioOnSetup
+                  ? "border-[#6CE052] bg-[#6CE052]/20 text-[#6CE052]"
+                  : "border-white/15 bg-white/5 text-white/70"
+              }`}
+            >
+              <span>{t("pin.enableBioOnSetup")}</span>
+            </button>
+          </div>
         )}
 
         {/* Biometric Quick Unlock Button */}
@@ -451,7 +506,8 @@ export function PinLockOverlay({
           ))}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

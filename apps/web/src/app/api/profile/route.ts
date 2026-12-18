@@ -20,6 +20,12 @@ export async function PATCH(req: NextRequest) {
     }
 
     const body = await req.json();
+    if (typeof body.avatarUrl === "string" && body.avatarUrl.length > 350_000) {
+      return NextResponse.json(
+        { error: "รูปโปรไฟล์มีขนาดใหญ่เกินไป (สูงสุด 350KB)" },
+        { status: 400 },
+      );
+    }
     const bankParsed =
       typeof body.defaultPayerBankCode === "string"
         ? ThaiBankCodeSchema.safeParse(body.defaultPayerBankCode)
@@ -58,6 +64,9 @@ export async function PATCH(req: NextRequest) {
       }
       if (typeof body.avatarColor === "string" && body.avatarColor.trim()) {
         supabasePatch.avatar_color = body.avatarColor.trim();
+      }
+      if (typeof body.avatarUrl === "string") {
+        supabasePatch.avatar_url = body.avatarUrl.trim() || null;
       }
       if (bankParsed?.success) {
         supabasePatch.default_payer_bank_code = bankParsed.data;

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import jsQR from "jsqr";
 import {
@@ -27,6 +28,7 @@ import {
 } from "lucide-react";
 import {
   AVATAR_COLOR_PRESETS,
+  BILL_CATEGORIES,
   RECURRING_SERVICES,
   SPLIT_RATIO_PRESETS,
   TAX_SC_PRESETS,
@@ -35,6 +37,7 @@ import {
   calculateRecurringMonthlyBill,
   formatThb,
   maskAccountDisplay,
+  type BillCategoryId,
   type FriendRecord,
   type NudgeTone,
   type RecurringOneTimeItemInput,
@@ -51,7 +54,13 @@ import type {
   RecurringRuleRecord,
 } from "@/lib/store";
 import BankPickerGrid from "@/components/BankPickerGrid";
-import { BankLogo, PromptPayLogo, ServiceLogo } from "@/components/BrandLogos";
+import { AvatarCropperModal } from "@/components/AvatarCropperModal";
+import {
+  BankLogo,
+  CategoryIcon,
+  PromptPayLogo,
+  ServiceLogo,
+} from "@/components/BrandLogos";
 import { FriendQrModal } from "@/components/FriendQrModal";
 import { LocalePill, useI18n } from "@/components/I18nProvider";
 import { OutlineMascotLoader } from "@/components/LoadingScreen";
@@ -188,11 +197,22 @@ export function HostDashboard({
     open: boolean;
     mode: "setup" | "unlock";
     skippable: boolean;
+    mandatory: boolean;
   }>({
     open: false,
     mode: "unlock",
     skippable: true,
+    mandatory: false,
   });
+
+  const [mounted, setMounted] = useState(false);
+  const [noChannelAlertOpen, setNoChannelAlertOpen] = useState(false);
+  const [cropperSrc, setCropperSrc] = useState<string | null>(null);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   const [friendQrState, setFriendQrState] = useState<{
     open: boolean;
@@ -243,33 +263,90 @@ export function HostDashboard({
     setFriends(initialFriends);
   }, [initialFriends]);
 
-  // First-login PIN Setup Prompt (?welcomePin=1 or sessionStorage flag)
+  // Mandatory PIN/Biometric Gate & 5-Min Idle / Session Lock
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const params = new URLSearchParams(window.location.search);
-    const hasUrlFlag = params.get("welcomePin") === "1";
-    let hasSessionFlag = false;
-    try {
-      hasSessionFlag =
-        window.sessionStorage.getItem("harnbill_welcome_pin") === "1";
-      if (hasSessionFlag) {
-        window.sessionStorage.removeItem("harnbill_welcome_pin");
-      }
-    } catch {
-      // ignore
-    }
 
-    if (hasUrlFlag) {
+    const params = new URLSearchParams(window.location.search);
+    if (params.has("welcomePin")) {
       params.delete("welcomePin");
       const qs = params.toString();
-      const cleanUrl = `${window.location.pathname}${qs ? `?${qs}` : ""}`;
-      window.history.replaceState({}, "", cleanUrl);
+      window.history.replaceState(
+        {},
+        "",
+        `${window.location.pathname}${qs ? `?${qs}` : ""}`,
+      );
     }
 
-    if ((hasUrlFlag || hasSessionFlag) && !user.pinEnabled) {
-      setPinModal({ open: true, mode: "setup", skippable: true });
-    }
-  }, [user.pinEnabled]);
+    const IDLE_LIMIT_MS = 5 * 60 * 1000;
+    const sessionKey = `harnbill_unlocked_${user.id}`;
+    const activeKey = "harnbill_last_active_at";
+
+    const evaluateLockGate = () => {
+      if (!user.pinEnabled && !user.biometricEnabled) {
+        setPinModal({
+          open: true,
+          mode: "setup",
+          skippable: false,
+          mandatory: true,
+        });
+        return;
+      }
+
+      let isSessionUnlocked = false;
+      let isIdleExpired = false;
+      try {
+        isSessionUnlocked = window.sessionStorage.getItem(sessionKey) === "1";
+        const lastActive = Number(window.localStorage.getItem(activeKey) || "0");
+        if (lastActive > 0 && Date.now() - lastActive > IDLE_LIMIT_MS) {
+          isIdleExpired = true;
+        }
+      } catch {
+        // ignore storage errors
+      }
+
+      if (!isSessionUnlocked || isIdleExpired) {
+        setPinModal({
+          open: true,
+          mode: "unlock",
+          skippable: false,
+          mandatory: true,
+        });
+      }
+    };
+
+    evaluateLockGate();
+
+    let lastTouch = 0;
+    const markActive = () => {
+      const now = Date.now();
+      if (now - lastTouch < 15000) return;
+      lastTouch = now;
+      try {
+        if (window.sessionStorage.getItem(sessionKey) === "1") {
+          window.localStorage.setItem(activeKey, String(now));
+        }
+      } catch {
+        // ignore
+      }
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        evaluateLockGate();
+      }
+    };
+
+    window.addEventListener("pointerdown", markActive, { passive: true });
+    window.addEventListener("keydown", markActive, { passive: true });
+    document.addEventListener("visibilitychange", handleVisibility);
+
+    return () => {
+      window.removeEventListener("pointerdown", markActive);
+      window.removeEventListener("keydown", markActive);
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
+  }, [user.id, user.pinEnabled, user.biometricEnabled]);
 
   // Nudge Modal
   const [nudgeTarget, setNudgeTarget] = useState<{
@@ -291,6 +368,8 @@ export function HostDashboard({
   };
 
   // Tab 2: Create Bill
+  const [selectedCategoryId, setSelectedCategoryId] =
+    useState<BillCategoryId>("food");
   const [billTitle, setBillTitle] = useState("มื้อเย็นกับเพื่อน");
   const [billMode, setBillMode] = useState<SplitMode>("EQUAL");
   const [selectedChannelId, setSelectedChannelId] = useState(
@@ -760,12 +839,7 @@ export function HostDashboard({
     const channel =
       channels.find((c) => c.id === selectedChannelId) ?? channels[0];
     if (!channel) {
-      showToast(
-        locale === "en"
-          ? "Please add a PromptPay receive account first"
-          : "กรุณาเพิ่มช่องทางรับเงินก่อน",
-        "danger",
-      );
+      setNoChannelAlertOpen(true);
       return;
     }
 
@@ -1113,6 +1187,77 @@ export function HostDashboard({
   };
 
   // Tab 4 Actions: Profile, Security, Friends, Logout, Demo Switch, Channels
+  const handleAvatarFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        setCropperSrc(reader.result);
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = "";
+  };
+
+  const handleSaveCroppedAvatar = async (dataUrl: string) => {
+    setCropperSrc(null);
+    setUploadingAvatar(true);
+    try {
+      const res = await fetch("/api/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ avatarUrl: dataUrl }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.user) {
+        setUser(data.user);
+      } else {
+        setUser((prev) => ({ ...prev, avatarUrl: dataUrl }));
+      }
+      showToast(t("toast.profileSaved"), "success");
+    } finally {
+      setUploadingAvatar(false);
+    }
+  };
+
+  const handleRemoveAvatar = async () => {
+    setUploadingAvatar(true);
+    try {
+      const res = await fetch("/api/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ avatarUrl: "" }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.user) {
+        setUser(data.user);
+      } else {
+        setUser((prev) => ({ ...prev, avatarUrl: undefined }));
+      }
+      showToast(t("toast.profileSaved"), "success");
+    } finally {
+      setUploadingAvatar(false);
+    }
+  };
+
+  const handleTabSelect = (nextTab: DashboardTab) => {
+    setActiveTab(nextTab);
+    if (nextTab === "create" && channels.length === 0) {
+      setNoChannelAlertOpen(true);
+    }
+  };
+
+  const handleGoToAddChannel = () => {
+    setNoChannelAlertOpen(false);
+    setActiveTab("channels");
+    setTimeout(() => {
+      document
+        .getElementById("add-channel-section")
+        ?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 80);
+  };
+
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingProfile(true);
@@ -1342,12 +1487,26 @@ export function HostDashboard({
         currentUser={user}
         biometricEnabled={user.biometricEnabled}
         skippable={pinModal.skippable}
+        mandatory={pinModal.mandatory}
         onClose={() => setPinModal((prev) => ({ ...prev, open: false }))}
         onSuccess={(completedMode, updatedUser, usedBiometric) => {
+          try {
+            window.sessionStorage.setItem(`harnbill_unlocked_${user.id}`, "1");
+            window.localStorage.setItem(
+              "harnbill_last_active_at",
+              String(Date.now()),
+            );
+          } catch {
+            // ignore
+          }
           if (updatedUser) {
             setUser(updatedUser);
           } else if (completedMode === "setup") {
-            setUser((prev) => ({ ...prev, pinEnabled: true }));
+            setUser((prev) => ({
+              ...prev,
+              pinEnabled: usedBiometric ? prev.pinEnabled : true,
+              biometricEnabled: usedBiometric ? true : prev.biometricEnabled,
+            }));
           }
           showToast(
             usedBiometric
@@ -1358,6 +1517,58 @@ export function HostDashboard({
           );
         }}
       />
+
+      <AvatarCropperModal
+        open={Boolean(cropperSrc)}
+        imageSrc={cropperSrc}
+        onCancel={() => setCropperSrc(null)}
+        onSave={(dataUrl) => void handleSaveCroppedAvatar(dataUrl)}
+      />
+
+      {mounted &&
+        noChannelAlertOpen &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="fixed inset-0 z-[9999] flex items-center justify-center overflow-y-auto bg-[#141615]/75 p-4 backdrop-blur-xs"
+          >
+            <div className="w-full max-w-[350px] rounded-[30px] bg-white p-6 text-center shadow-2xl">
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-100 text-amber-600">
+                <Wallet size={26} />
+              </div>
+              <h3 className="mt-3.5 text-base font-black text-[#141615]">
+                {locale === "en"
+                  ? "No Receive Account Yet"
+                  : "ยังไม่มีบัญชีรับเงิน"}
+              </h3>
+              <p className="mt-1.5 text-xs leading-relaxed text-[#5A625B]">
+                {locale === "en"
+                  ? "Add your PromptPay number or bank account first so friends can pay their share."
+                  : "กรุณาเพิ่มบัญชีพร้อมเพย์สำหรับรับเงินก่อน เพื่อสร้าง QR ให้เพื่อนโอนเข้าบัญชีของคุณ"}
+              </p>
+              <div className="mt-5 space-y-2">
+                <button
+                  type="button"
+                  onClick={handleGoToAddChannel}
+                  className="tino-green-btn w-full rounded-full py-3 text-xs font-extrabold text-white"
+                >
+                  {locale === "en"
+                    ? "Add Receive Account →"
+                    : "ไปเพิ่มบัญชีรับเงิน →"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNoChannelAlertOpen(false)}
+                  className="w-full rounded-full bg-[#F2F4F2] py-2.5 text-xs font-bold text-[#5A625B]"
+                >
+                  {locale === "en" ? "Later" : "ภายหลัง"}
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
 
       <FriendQrModal
         open={friendQrState.open}
@@ -1425,9 +1636,17 @@ export function HostDashboard({
               >
                 <div
                   style={{ backgroundColor: user.avatarColor || "#2EA63A" }}
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-black text-white ring-2 ring-white/25"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full text-sm font-black text-white ring-2 ring-white/25"
                 >
-                  {getAvatarInitial(user.displayName)}
+                  {user.avatarUrl ? (
+                    <img
+                      src={user.avatarUrl}
+                      alt={user.displayName}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    getAvatarInitial(user.displayName)
+                  )}
                 </div>
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5 text-sm font-bold text-white">
@@ -1469,6 +1688,7 @@ export function HostDashboard({
                       open: true,
                       mode: user.pinEnabled ? "unlock" : "setup",
                       skippable: !user.pinEnabled,
+                      mandatory: false,
                     })
                   }
                   title={t("prof.pinLock")}
@@ -1555,7 +1775,7 @@ export function HostDashboard({
             <div className="flex gap-2">
               <button
                 type="button"
-                onClick={() => setActiveTab("create")}
+                onClick={() => handleTabSelect("create")}
                 className="tino-green-btn flex-1 rounded-full py-2.5 text-xs font-extrabold text-white transition active:scale-[0.98]"
               >
                 {t("home.newBillCta")}
@@ -1843,14 +2063,42 @@ export function HostDashboard({
               <div className="text-xs font-semibold text-white/60">
                 {t("create.headerSub")}
               </div>
-            <input
-              type="text"
-              required
-              value={billTitle}
-              onChange={(e) => setBillTitle(e.target.value)}
-              placeholder={t("create.titlePh")}
-              className="mt-1 w-full bg-transparent text-lg font-extrabold text-white placeholder:text-white/40 focus:outline-none"
-            />
+
+              {/* Step 1: Category Picker FIRST (before Bill Title & Amount) */}
+              <div className="mt-3 grid grid-cols-4 gap-1.5 sm:grid-cols-8">
+                {BILL_CATEGORIES.map((cat) => {
+                  const selected = selectedCategoryId === cat.id;
+                  return (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedCategoryId(cat.id);
+                        setBillTitle(cat.defaultTitleTh);
+                      }}
+                      className={`flex flex-col items-center gap-1 rounded-2xl border px-1.5 py-2 text-center transition ${
+                        selected
+                          ? "border-[#6CE052] bg-[#6CE052]/20 text-[#6CE052]"
+                          : "border-white/10 bg-white/5 text-white/75 hover:bg-white/10"
+                      }`}
+                    >
+                      <CategoryIcon categoryId={cat.id} size={16} />
+                      <span className="line-clamp-1 text-[10px] font-bold">
+                        {cat.labelTh}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <input
+                type="text"
+                required
+                value={billTitle}
+                onChange={(e) => setBillTitle(e.target.value)}
+                placeholder={t("create.titlePh")}
+                className="mt-3 w-full bg-transparent text-lg font-extrabold text-white placeholder:text-white/40 focus:outline-none"
+              />
 
             {billMode !== "ITEMIZED" && (
               <div className="mt-3 flex items-baseline gap-1">
@@ -2448,9 +2696,17 @@ export function HostDashboard({
               <div className="mt-4 flex items-center gap-3.5">
                 <div
                   style={{ backgroundColor: editAvatarColor || "#2EA63A" }}
-                  className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full text-xl font-black text-white ring-2 ring-white/25"
+                  className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full text-xl font-black text-white ring-2 ring-white/25"
                 >
-                  {getAvatarInitial(editName || user.displayName)}
+                  {user.avatarUrl ? (
+                    <img
+                      src={user.avatarUrl}
+                      alt={user.displayName}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    getAvatarInitial(editName || user.displayName)
+                  )}
                 </div>
                 <div className="min-w-0">
                   <div className="truncate text-base font-black text-white">
@@ -2574,6 +2830,7 @@ export function HostDashboard({
                             open: true,
                             mode: "unlock",
                             skippable: false,
+                            mandatory: true,
                           })
                         }
                         className="rounded-full border border-[#E2E5E2] bg-white px-2.5 py-1 text-[11px] font-bold text-[#141615]"
@@ -2588,6 +2845,7 @@ export function HostDashboard({
                           open: true,
                           mode: "setup",
                           skippable: true,
+                          mandatory: false,
                         })
                       }
                       className="rounded-full bg-[#181A18] px-3 py-1 text-[11px] font-bold text-[#6CE052]"
@@ -2621,17 +2879,51 @@ export function HostDashboard({
               </div>
             </section>
 
-            {/* (4) Edit Profile & Default Payer Bank */}
+            {/* (4) Edit Profile + Avatar Photo Upload */}
             <form
               onSubmit={handleSaveProfile}
               className="rounded-[24px] border border-[#E5E8E5] bg-white p-4 shadow-xs"
             >
               <div className="text-xs font-extrabold text-[#141615]">
-                {t("prof.editTitle")}
+                {locale === "en" ? "Profile Settings" : "ตั้งค่าโปรไฟล์"}
+              </div>
+
+              {/* Avatar Photo Upload & Remove */}
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[#181A18] px-3.5 py-1.5 text-[11px] font-extrabold text-[#6CE052] transition hover:opacity-90">
+                  <Camera size={13} />
+                  <span>
+                    {uploadingAvatar
+                      ? locale === "en"
+                        ? "Saving..."
+                        : "กำลังบันทึก..."
+                      : locale === "en"
+                        ? "Upload Profile Photo"
+                        : "อัปโหลดรูปโปรไฟล์"}
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    disabled={uploadingAvatar}
+                    onChange={handleAvatarFileSelect}
+                    className="hidden"
+                  />
+                </label>
+
+                {user.avatarUrl && (
+                  <button
+                    type="button"
+                    disabled={uploadingAvatar}
+                    onClick={() => void handleRemoveAvatar()}
+                    className="rounded-full bg-rose-50 px-3 py-1.5 text-[11px] font-bold text-rose-600 hover:bg-rose-100"
+                  >
+                    {locale === "en" ? "Remove Photo" : "ลบรูป"}
+                  </button>
+                )}
               </div>
 
               {/* Avatar Color Presets */}
-              <div className="mt-2.5 flex flex-wrap gap-2">
+              <div className="mt-3 flex flex-wrap gap-2">
                 {AVATAR_COLOR_PRESETS.map((hex) => (
                   <button
                     key={hex}
@@ -2662,17 +2954,6 @@ export function HostDashboard({
                   onChange={(e) => setEditPhone(e.target.value)}
                   placeholder={t("prof.phonePh")}
                   className="rounded-xl border border-[#E2E5E2] bg-[#F6F7F6] px-3 py-2 text-xs font-bold text-[#141615] focus:border-[#2EA63A] focus:outline-none"
-                />
-              </div>
-
-              <div className="mt-3">
-                <div className="mb-2 text-[11px] font-bold text-[#5A625B]">
-                  {t("prof.defaultBankLabel")}
-                </div>
-                <BankPickerGrid
-                  value={editDefaultBank}
-                  onChange={setEditDefaultBank}
-                  variant="compact"
                 />
               </div>
 
@@ -2787,6 +3068,7 @@ export function HostDashboard({
               </div>
 
               <form
+                id="add-channel-section"
                 onSubmit={handleAddChannel}
                 className="space-y-2.5 border-t border-[#E5E8E5] pt-3"
               >
@@ -2837,7 +3119,7 @@ export function HostDashboard({
       {/* Docked Tino Bottom Navigation */}
       <TinoBottomNav
         activeId={activeTab}
-        onSelect={setActiveTab}
+        onSelect={handleTabSelect}
         items={[
           {
             id: "bills",
@@ -3095,15 +3377,24 @@ export function HostDashboard({
 
               <div>
                 <label className="text-[10px] font-bold text-[#5A625B]">
-                  {locale === "en" ? "Day of Month" : "ออกบิลทุกวันที่"}
+                  {locale === "en" ? "Billing Date (Monthly)" : "วันที่ออกบิลประจำเดือน"}
                 </label>
                 <input
-                  type="number"
-                  min="1"
-                  max="28"
-                  value={builderDay}
-                  onChange={(e) => setBuilderDay(e.target.value)}
-                  className="mt-1 w-full rounded-xl border border-[#E5E8E5] px-3 py-2 text-xs"
+                  type="date"
+                  value={(() => {
+                    const now = new Date();
+                    const d = Math.min(28, Math.max(1, Number(builderDay) || 1));
+                    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+                  })()}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (!val) return;
+                    const dayPart = Number(val.split("-")[2]);
+                    if (Number.isFinite(dayPart) && dayPart >= 1 && dayPart <= 31) {
+                      setBuilderDay(String(dayPart));
+                    }
+                  }}
+                  className="mt-1 w-full rounded-xl border border-[#E5E8E5] bg-[#F6F7F6] px-3 py-2 text-xs font-bold text-[#141615] focus:border-[#2EA63A] focus:outline-none"
                 />
               </div>
 

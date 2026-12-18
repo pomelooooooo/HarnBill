@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import QRCode from "qrcode";
 import jsQR from "jsqr";
 import { Copy, Upload, UserPlus, X } from "lucide-react";
@@ -70,10 +71,15 @@ export function FriendQrModal({
   onToast,
 }: FriendQrModalProps) {
   const { t } = useI18n();
+  const [mounted, setMounted] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState<string>("");
   const [manualInput, setManualInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   const origin =
     typeof window !== "undefined"
@@ -107,7 +113,7 @@ export function FriendQrModal({
     };
   }, [open, inviteUrl]);
 
-  if (!open) return null;
+  if (!mounted || !open) return null;
 
   const handleCopyInvite = async () => {
     try {
@@ -166,11 +172,11 @@ export function FriendQrModal({
     await addFriendByCode(decoded);
   };
 
-  return (
+  return createPortal(
     <div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#141615]/70 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-[9999] flex items-center justify-center overflow-y-auto bg-[#141615]/70 p-4 backdrop-blur-xs"
     >
       <div className="w-full max-w-[375px] rounded-[32px] bg-white p-5 text-center shadow-2xl">
         <div className="flex items-center justify-between">
@@ -280,7 +286,8 @@ export function FriendQrModal({
           <p className="mt-2 text-xs font-bold text-rose-600">{errorText}</p>
         )}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
