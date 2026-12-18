@@ -14,7 +14,7 @@ export default async function InvitePage({
   const { code } = await params;
   const { bill } = await searchParams;
   const currentUser = await getCurrentUser();
-  const invite = getInviteInfo(code, bill);
+  const invite = await getInviteInfo(code, bill);
 
   return (
     <InviteAcceptClient

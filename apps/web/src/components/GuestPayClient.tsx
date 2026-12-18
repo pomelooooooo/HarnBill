@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import QRCode from "qrcode";
 import jsQR from "jsqr";
@@ -14,6 +14,7 @@ import {
   FlaskConical,
   Link2,
   Upload,
+  X,
 } from "lucide-react";
 import {
   THAI_BANKS,
@@ -100,6 +101,9 @@ export function GuestPayClient({
     null,
   );
   const [launchNotice, setLaunchNotice] = useState<string | null>(null);
+  const [awaitingBankReturn, setAwaitingBankReturn] = useState(false);
+  const [returnedPendingBanner, setReturnedPendingBanner] = useState(false);
+  const slipInputRef = useRef<HTMLInputElement | null>(null);
   const [celebrationState, setCelebrationState] = useState<{
     open: boolean;
     amountSatang: number;
@@ -271,6 +275,88 @@ export function GuestPayClient({
     link.click();
   };
 
+  const checkPaymentStatus = useCallback(
+    async (showPendingBannerOnUnpaid = false) => {
+      try {
+        const res = await fetch(`/api/pay/${encodeURIComponent(token)}`, {
+          cache: "no-store",
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!data.bill) return;
+
+        const nextBill: BillRecord = data.bill;
+        setBill(nextBill);
+
+        const targetShareId = activeShare?.id ?? initialFocusedShareId;
+        const updatedShare =
+          nextBill.shares.find((s) => s.id === targetShareId) ??
+          nextBill.shares[0];
+
+        if (
+          updatedShare?.status === "PAID" ||
+          nextBill.status === "SETTLED"
+        ) {
+          setAwaitingBankReturn(false);
+          setReturnedPendingBanner(false);
+          setCelebrationState({
+            open: true,
+            amountSatang:
+              updatedShare?.amountSatang ?? activeShare?.amountSatang ?? 0,
+            archivedToHistory: nextBill.status === "SETTLED",
+            transRef: updatedShare?.slipVerification?.transRef ?? null,
+          });
+        } else if (showPendingBannerOnUnpaid) {
+          setReturnedPendingBanner(true);
+        }
+      } catch {
+        // ignore transient network errors during background poll
+      }
+    },
+    [token, activeShare?.id, activeShare?.amountSatang, initialFocusedShareId],
+  );
+
+  useEffect(() => {
+    if (
+      !awaitingBankReturn ||
+      bill.status === "SETTLED" ||
+      activeShare?.status === "PAID"
+    ) {
+      return;
+    }
+
+    const pollInterval = setInterval(() => {
+      if (!document.hidden) {
+        void checkPaymentStatus(false);
+      }
+    }, 5000);
+
+    const maxWaitTimer = setTimeout(() => {
+      setAwaitingBankReturn(false);
+    }, 180000);
+
+    const handleReturnFromBank = () => {
+      if (document.visibilityState === "visible") {
+        void checkPaymentStatus(true);
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleReturnFromBank);
+    window.addEventListener("focus", handleReturnFromBank);
+
+    return () => {
+      clearInterval(pollInterval);
+      clearTimeout(maxWaitTimer);
+      document.removeEventListener("visibilitychange", handleReturnFromBank);
+      window.removeEventListener("focus", handleReturnFromBank);
+    };
+  }, [
+    awaitingBankReturn,
+    bill.status,
+    activeShare?.status,
+    checkPaymentStatus,
+  ]);
+
   const handleBankLaunch = async () => {
     if (!activeShare) return;
     const bank = getBankConfig(defaultBank);
@@ -289,6 +375,8 @@ export function GuestPayClient({
         : `คัดลอกยอด ${formatThb(activeShare.amountSatang)} แล้ว`,
     );
 
+    setAwaitingBankReturn(true);
+    setReturnedPendingBanner(false);
     setLaunchNotice(`${bank.scanGuideTh}`);
 
     if (platform === "ios" || platform === "android") {
@@ -819,6 +907,41 @@ export function GuestPayClient({
           </section>
         )}
 
+        {/* Return-from-Bank Action Banner */}
+        {returnedPendingBanner &&
+          activeShare &&
+          bill.status !== "SETTLED" &&
+          activeShare.status !== "PAID" && (
+            <section className="rounded-[22px] border-2 border-[#6CE052] bg-[#EAF9E6] p-4 shadow-sm">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="text-xs font-extrabold text-[#141615]">
+                    {locale === "en"
+                      ? "Back from your bank app! Upload your slip to confirm payment immediately."
+                      : "กลับมาจากแอปธนาคารแล้ว! แนบสลิปเพื่อยืนยันยอดทันที"}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={verifyingSlip}
+                    onClick={() => slipInputRef.current?.click()}
+                    className="tino-green-btn mt-2.5 inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-extrabold text-white"
+                  >
+                    <Upload size={13} />
+                    <span>{t("guest.uploadSlip")}</span>
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setReturnedPendingBanner(false)}
+                  aria-label="Dismiss"
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white text-[#5A625B] hover:text-[#141615]"
+                >
+                  <X size={14} />
+                </button>
+              </div>
+            </section>
+          )}
+
         {/* Dark Slip Verify Bar */}
         {activeShare &&
           bill.status !== "SETTLED" &&
@@ -844,6 +967,7 @@ export function GuestPayClient({
                       : t("guest.uploadSlip")}
                   </span>
                   <input
+                    ref={slipInputRef}
                     type="file"
                     accept="image/*"
                     disabled={verifyingSlip}

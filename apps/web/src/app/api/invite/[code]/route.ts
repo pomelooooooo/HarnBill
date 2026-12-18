@@ -8,7 +8,7 @@ export async function GET(
 ) {
   const { code } = await context.params;
   const billId = req.nextUrl.searchParams.get("bill");
-  const invite = getInviteInfo(code, billId);
+  const invite = await getInviteInfo(code, billId);
 
   if (!invite) {
     return NextResponse.json(
@@ -41,7 +41,7 @@ export async function POST(
       // empty body is fine
     }
 
-    const result = acceptInvite(currentUser.id, code, billId);
+    const result = await acceptInvite(currentUser.id, code, billId);
     return NextResponse.json({
       ok: true,
       friend: result.friend,

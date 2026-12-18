@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import jsQR from "jsqr";
 import {
@@ -428,6 +428,60 @@ export function HostDashboard({
     () => bills.filter((b) => b.status !== "SETTLED"),
     [bills],
   );
+
+  const refreshBillsFromServer = useCallback(async () => {
+    try {
+      const res = await fetch("/api/bills", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!Array.isArray(data.bills)) return;
+      const nextBills: BillRecord[] = data.bills;
+
+      setBills((prev) => {
+        const newlySettled = nextBills.find((nb) => {
+          if (nb.status !== "SETTLED") return false;
+          const old = prev.find((ob) => ob.id === nb.id);
+          return Boolean(old && old.status !== "SETTLED");
+        });
+        if (newlySettled) {
+          showToast(
+            t("toast.settledArchived", { title: newlySettled.title }),
+            "success",
+          );
+        }
+        return nextBills;
+      });
+    } catch {
+      // ignore transient network errors during background sync
+    }
+  }, [t]);
+
+  useEffect(() => {
+    if (activeTab !== "bills") return;
+    const hasUnsettled = activeBills.length > 0;
+
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void refreshBillsFromServer();
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibility);
+
+    let intervalId: ReturnType<typeof setInterval> | null = null;
+    if (hasUnsettled) {
+      intervalId = setInterval(() => {
+        if (!document.hidden) {
+          void refreshBillsFromServer();
+        }
+      }, 12000);
+    }
+
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibility);
+      if (intervalId) clearInterval(intervalId);
+    };
+  }, [activeTab, activeBills.length, refreshBillsFromServer]);
 
   const settledBills = useMemo(
     () => bills.filter((b) => b.status === "SETTLED"),

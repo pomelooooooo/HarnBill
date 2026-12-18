@@ -17,10 +17,13 @@ export default async function HomePage() {
     redirect("/login");
   }
 
-  const initialFriends = listFriendsForUser(user.id);
-  const initialBills = listBillsForUser(user);
-  const initialChannels = listChannelsForUser(user.id);
-  const initialRecurringRules = listRecurringRulesForUser(user.id);
+  const [initialFriends, initialBills, initialChannels, initialRecurringRules] =
+    await Promise.all([
+      listFriendsForUser(user.id),
+      listBillsForUser(user),
+      listChannelsForUser(user.id),
+      Promise.resolve(listRecurringRulesForUser(user.id)),
+    ]);
 
   return (
     <HostDashboard

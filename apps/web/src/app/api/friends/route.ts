@@ -11,7 +11,7 @@ export async function GET() {
   if (!currentUser) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  const friends = listFriendsForUser(currentUser.id);
+  const friends = await listFriendsForUser(currentUser.id);
   return NextResponse.json({ friends });
 }
 
@@ -33,7 +33,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const result = addFriendshipByCode(currentUser.id, friendCode);
+    const result = await addFriendshipByCode(currentUser.id, friendCode);
     return NextResponse.json(result, { status: 201 });
   } catch (err) {
     return NextResponse.json(
@@ -76,7 +76,7 @@ export async function DELETE(req: NextRequest) {
       );
     }
 
-    const friends = removeFriendship(currentUser.id, target);
+    const friends = await removeFriendship(currentUser.id, target);
     return NextResponse.json({ friends });
   } catch (err) {
     return NextResponse.json(

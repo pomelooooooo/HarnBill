@@ -20,6 +20,26 @@ import {
   type UserProfile,
 } from "@harnbill/core";
 import { getSupabaseAdmin, isSupabaseConfigured } from "./supabase-server";
+import { isUuid } from "./supabase-profile";
+import {
+  sbAcceptInvite,
+  sbAddFriendshipByCode,
+  sbCreateBill,
+  sbDeleteBill,
+  sbDeleteChannel,
+  sbGetBillById,
+  sbGetBillByToken,
+  sbGetInviteInfo,
+  sbListBillsForUser,
+  sbListChannelsForUser,
+  sbListFriendsForUser,
+  sbRecordWebhookPayment,
+  sbRemoveFriendship,
+  sbSetSharePaidStatus,
+  sbUpdateBill,
+  sbUpsertChannel,
+  sbVerifySlipForShare,
+} from "./supabase-store";
 
 export interface PaymentChannelRecord {
   id: string;
@@ -905,7 +925,12 @@ export function getUserPinHash(userId: string): string | null {
 // Friendships & Invites
 // ============================================================================
 
-export function listFriendsForUser(userId: string): FriendRecord[] {
+export async function listFriendsForUser(
+  userId: string,
+): Promise<FriendRecord[]> {
+  if (isSupabaseConfigured() && isUuid(userId)) {
+    return sbListFriendsForUser(userId);
+  }
   const state = getDemoState();
   const edges = state.friendships.filter((f) => f.userId === userId);
   const results: FriendRecord[] = [];
@@ -927,14 +952,17 @@ export function listFriendsForUser(userId: string): FriendRecord[] {
   return results;
 }
 
-export function addFriendshipByCode(
+export async function addFriendshipByCode(
   actorUserId: string,
   friendCodeOrUrl: string,
-): { friend: FriendRecord; friends: FriendRecord[] } {
+): Promise<{ friend: FriendRecord; friends: FriendRecord[] }> {
   const state = getDemoState();
   const code = extractFriendCode(friendCodeOrUrl);
   if (!code) {
     throw new Error("รหัสเพื่อนไม่ถูกต้อง");
+  }
+  if (isSupabaseConfigured() && isUuid(actorUserId)) {
+    return sbAddFriendshipByCode(actorUserId, code);
   }
 
   const targetUser = state.users.find(
@@ -978,14 +1006,17 @@ export function addFriendshipByCode(
 
   return {
     friend,
-    friends: listFriendsForUser(actorUserId),
+    friends: await listFriendsForUser(actorUserId),
   };
 }
 
-export function removeFriendship(
+export async function removeFriendship(
   actorUserId: string,
   friendUserIdOrEdgeId: string,
-): FriendRecord[] {
+): Promise<FriendRecord[]> {
+  if (isSupabaseConfigured() && isUuid(actorUserId)) {
+    return sbRemoveFriendship(actorUserId, friendUserIdOrEdgeId);
+  }
   const state = getDemoState();
   const matchedEdge = state.friendships.find(
     (e) =>
@@ -1005,13 +1036,17 @@ export function removeFriendship(
   return listFriendsForUser(actorUserId);
 }
 
-export function getInviteInfo(
+export async function getInviteInfo(
   code: string,
   billId?: string | null,
-): InviteInfo | null {
-  const state = getDemoState();
+): Promise<InviteInfo | null> {
   const normCode = extractFriendCode(code);
   if (!normCode) return null;
+  if (isSupabaseConfigured()) {
+    const sbInvite = await sbGetInviteInfo(normCode, billId);
+    if (sbInvite) return sbInvite;
+  }
+  const state = getDemoState();
 
   const inviter = state.users.find(
     (u) => u.friendCode.toUpperCase() === normCode,
@@ -1035,17 +1070,20 @@ export function getInviteInfo(
   };
 }
 
-export function acceptInvite(
+export async function acceptInvite(
   actorUserId: string,
   code: string,
   billId?: string | null,
-): {
+): Promise<{
   friend: FriendRecord;
   billToken?: string;
   redirectTo: string;
-} {
+}> {
+  if (isSupabaseConfigured() && isUuid(actorUserId)) {
+    return sbAcceptInvite(actorUserId, code, billId);
+  }
   const state = getDemoState();
-  const info = getInviteInfo(code, billId);
+  const info = await getInviteInfo(code, billId);
   if (!info) {
     throw new Error("ไม่พบคำเชิญหรือรหัสเพื่อนไม่ถูกต้อง");
   }
@@ -1063,7 +1101,7 @@ export function acceptInvite(
       addedAt: new Date().toISOString(),
     };
   } else {
-    friendRecord = addFriendshipByCode(actorUserId, info.code).friend;
+    friendRecord = (await addFriendshipByCode(actorUserId, info.code)).friend;
   }
 
   if (billId) {
@@ -1099,7 +1137,12 @@ export function acceptInvite(
 // Channels, Bills, Recurring Rules & Slip Verification
 // ============================================================================
 
-export function listChannelsForUser(userId: string): PaymentChannelRecord[] {
+export async function listChannelsForUser(
+  userId: string,
+): Promise<PaymentChannelRecord[]> {
+  if (isSupabaseConfigured() && isUuid(userId)) {
+    return sbListChannelsForUser(userId);
+  }
   return getDemoState().channels.filter((c) => c.ownerUserId === userId);
 }
 
@@ -1116,6 +1159,17 @@ export async function upsertChannel(
     ownerUserId?: string;
   },
 ): Promise<PaymentChannelRecord> {
+  if (isSupabaseConfigured() && input.ownerUserId && isUuid(input.ownerUserId)) {
+    return sbUpsertChannel({
+      id: input.id,
+      ownerUserId: input.ownerUserId,
+      label: input.label,
+      target: input.target,
+      payeeName: input.payeeName,
+      bankCode: input.bankCode,
+      isDefault: input.isDefault,
+    });
+  }
   const state = getDemoState();
   const ownerUserId = input.ownerUserId ?? "user-nut";
 
@@ -1157,6 +1211,9 @@ export async function deleteChannel(
   id: string,
   ownerUserId?: string,
 ): Promise<boolean> {
+  if (isSupabaseConfigured() && isUuid(id)) {
+    return sbDeleteChannel(id, ownerUserId);
+  }
   const state = getDemoState();
   const target = state.channels.find((c) => c.id === id);
   if (!target) return false;
@@ -1176,7 +1233,12 @@ export async function deleteChannel(
   return true;
 }
 
-export function listBillsForUser(user: UserProfile): BillRecord[] {
+export async function listBillsForUser(
+  user: UserProfile,
+): Promise<BillRecord[]> {
+  if (isSupabaseConfigured() && isUuid(user.id)) {
+    return sbListBillsForUser(user);
+  }
   const state = getDemoState();
   const results: BillRecord[] = [];
 
@@ -1208,6 +1270,9 @@ export async function listBills(user?: UserProfile | null): Promise<BillRecord[]
 }
 
 export async function getBillById(id: string): Promise<BillRecord | null> {
+  if (isSupabaseConfigured() && isUuid(id)) {
+    return sbGetBillById(id);
+  }
   const state = getDemoState();
   return state.bills.find((b) => b.id === id) ?? null;
 }
@@ -1216,6 +1281,9 @@ export async function deleteBill(
   id: string,
   actorUserId: string,
 ): Promise<{ ok: boolean; status: number; error?: string }> {
+  if (isSupabaseConfigured() && isUuid(id)) {
+    return sbDeleteBill(id, actorUserId);
+  }
   const state = getDemoState();
   const idx = state.bills.findIndex((b) => b.id === id);
   if (idx === -1) {
@@ -1237,6 +1305,10 @@ export async function getBillByToken(token: string): Promise<{
   bill: BillRecord;
   focusedShareId: string | null;
 } | null> {
+  if (isSupabaseConfigured()) {
+    const sbMatch = await sbGetBillByToken(token);
+    if (sbMatch) return sbMatch;
+  }
   const state = getDemoState();
   const byGroup = state.bills.find((b) => b.groupToken === token);
   if (byGroup) {
@@ -1283,9 +1355,16 @@ function resolveParticipantUserId(
 }
 
 export async function createBill(input: CreateBillInput): Promise<BillRecord> {
+  if (
+    isSupabaseConfigured() &&
+    input.ownerUserId &&
+    isUuid(input.ownerUserId)
+  ) {
+    return sbCreateBill(input);
+  }
   const state = getDemoState();
   const ownerUserId = input.ownerUserId ?? "user-nut";
-  const userChannels = listChannelsForUser(ownerUserId);
+  const userChannels = await listChannelsForUser(ownerUserId);
   const channel =
     state.channels.find((c) => c.id === input.paymentChannelId) ??
     userChannels.find((c) => c.isDefault) ??
@@ -1360,6 +1439,9 @@ export async function updateBill(
   id: string,
   patch: { status?: "DRAFT" | "OPEN" | "SETTLED"; title?: string },
 ): Promise<BillRecord | null> {
+  if (isSupabaseConfigured() && isUuid(id)) {
+    return sbUpdateBill(id, patch);
+  }
   const bill = await getBillById(id);
   if (!bill) return null;
   if (patch.status) bill.status = patch.status;
@@ -1438,6 +1520,9 @@ export async function setSharePaidStatus(
   shareId: string,
   status: ShareStatus,
 ): Promise<BillRecord | null> {
+  if (isSupabaseConfigured() && isUuid(billId)) {
+    return sbSetSharePaidStatus(billId, shareId, status);
+  }
   const bill = await getBillById(billId);
   if (!bill) return null;
   const share = bill.shares.find((s) => s.id === shareId);
@@ -1482,6 +1567,9 @@ export async function verifySlipForShare(params: {
   bill: BillRecord | null;
   share: BillShareRecord | null;
 }> {
+  if (isSupabaseConfigured() && isUuid(params.billShareId)) {
+    return sbVerifySlipForShare(params);
+  }
   const state = getDemoState();
   let targetBill: BillRecord | null = null;
   let targetShare: BillShareRecord | null = null;
@@ -1745,7 +1833,7 @@ export async function triggerRecurringRuleNow(
   const rule = state.recurringRules.find((r) => r.id === id);
   if (!rule) return null;
 
-  const userChannels = listChannelsForUser(rule.ownerUserId);
+  const userChannels = await listChannelsForUser(rule.ownerUserId);
   const channel =
     state.channels.find((c) => c.id === rule.paymentChannelId) ??
     userChannels.find((c) => c.isDefault) ??
@@ -1825,4 +1913,104 @@ export async function triggerRecurringRuleNow(
 
   state.bills.unshift(bill);
   return bill;
+}
+
+export async function recordWebhookPayment(params: {
+  billShareId?: string;
+  shareToken?: string;
+  amountSatang?: number;
+  transRef: string;
+  sendingBankCode?: string;
+  provider: string;
+  rawPayload: unknown;
+}): Promise<{
+  ok: boolean;
+  alreadyProcessed?: boolean;
+  statusCode: number;
+  status?: "PAID";
+  billId?: string;
+  billShareId?: string;
+  billStatus?: string;
+  transRef?: string;
+  error?: string;
+}> {
+  if (isSupabaseConfigured()) {
+    const sbResult = await sbRecordWebhookPayment(params);
+    if (sbResult.ok || sbResult.statusCode !== 404) {
+      return sbResult;
+    }
+  }
+
+  const state = getDemoState();
+  if (state.usedTransRefs.has(params.transRef)) {
+    return {
+      ok: true,
+      alreadyProcessed: true,
+      statusCode: 200,
+      transRef: params.transRef,
+    };
+  }
+
+  let targetBill: BillRecord | null = null;
+  let targetShare: BillShareRecord | null = null;
+
+  for (const bill of state.bills) {
+    const found = bill.shares.find(
+      (s) =>
+        (params.billShareId && s.id === params.billShareId) ||
+        (params.shareToken && s.shareToken === params.shareToken),
+    );
+    if (found) {
+      targetBill = bill;
+      targetShare = found;
+      break;
+    }
+  }
+
+  if (!targetBill || !targetShare) {
+    return { ok: false, statusCode: 404, error: "Target bill share not found" };
+  }
+
+  if (
+    typeof params.amountSatang === "number" &&
+    params.amountSatang < targetShare.amountSatang
+  ) {
+    return {
+      ok: false,
+      statusCode: 400,
+      error: `Amount ${params.amountSatang} is less than required ${targetShare.amountSatang}`,
+    };
+  }
+
+  const now = new Date().toISOString();
+  state.usedTransRefs.add(params.transRef);
+
+  const verification: SlipVerificationRecord = {
+    id: `wh-${randomToken(4)}`,
+    billShareId: targetShare.id,
+    billId: targetBill.id,
+    transRef: params.transRef,
+    sendingBankCode: params.sendingBankCode ?? null,
+    sendingBankName: params.provider,
+    status: "VERIFIED",
+    tier: "TIER2_SLIPOK",
+    message: `ชำระเงินอัตโนมัติผ่าน Webhook (${params.provider})`,
+    createdAt: now,
+  };
+  state.verifications.unshift(verification);
+
+  targetShare.status = "PAID";
+  targetShare.paidAt = now;
+  targetShare.slipVerification = verification;
+  syncBillSettledStatus(targetBill);
+
+  return {
+    ok: true,
+    statusCode: 200,
+    status: "PAID",
+    billId: targetBill.id,
+    billShareId: targetShare.id,
+    billStatus: targetBill.status,
+    transRef: params.transRef,
+  };
 }
