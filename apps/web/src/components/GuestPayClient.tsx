@@ -444,7 +444,7 @@ export function GuestPayClient({
       />
 
       {/* Full-bleed Dark Charcoal Header */}
-      <header className="relative w-full overflow-hidden bg-[#141615] px-4 pb-7 pt-[calc(1rem+env(safe-area-inset-top))] text-white">
+      <header className="relative w-full overflow-hidden bg-[#141615] px-4 pb-7 tino-hero-safe-top text-white">
         <div
           className="pointer-events-none absolute -right-10 -top-10 h-44 w-44 rounded-full opacity-35 blur-2xl"
           style={{

@@ -1352,7 +1352,7 @@ export function HostDashboard({
       {activeTab === "bills" && (
         <div className="flex-1">
           {/* Full-bleed Dark Charcoal Hero */}
-          <div className="relative w-full overflow-hidden bg-[#141615] px-4 pb-11 pt-[calc(1rem+env(safe-area-inset-top))] text-white">
+          <div className="relative w-full overflow-hidden bg-[#141615] px-4 pb-11 tino-hero-safe-top text-white">
             <div
               className="pointer-events-none absolute -right-8 -top-6 h-40 w-40 rounded-full opacity-35 blur-2xl"
               style={{
@@ -1784,7 +1784,7 @@ export function HostDashboard({
       {/* ============================================================ */}
       {activeTab === "create" && (
         <form onSubmit={handleCreateBill} className="flex-1">
-          <div className="w-full bg-[#141615] px-4 pb-6 pt-[calc(1rem+env(safe-area-inset-top))] text-white">
+          <div className="w-full bg-[#141615] px-4 pb-6 tino-hero-safe-top text-white">
             <div className="mx-auto w-full max-w-5xl">
               <div className="text-xs font-semibold text-white/60">
                 {t("create.headerSub")}
@@ -2179,7 +2179,7 @@ export function HostDashboard({
       {/* ============================================================ */}
       {activeTab === "recurring" && (
         <div className="flex-1">
-          <div className="w-full bg-[#141615] px-4 pb-6 pt-[calc(1rem+env(safe-area-inset-top))] text-white">
+          <div className="w-full bg-[#141615] px-4 pb-6 tino-hero-safe-top text-white">
             <div className="mx-auto flex w-full max-w-5xl items-center justify-between">
               <div>
                 <div className="text-xs font-semibold text-white/60">
@@ -2372,7 +2372,7 @@ export function HostDashboard({
       {activeTab === "channels" && (
         <div className="flex-1">
           {/* (1) Full-bleed Dark Charcoal Profile Header + TH|EN + Logout */}
-          <div className="w-full bg-[#141615] px-4 pb-10 pt-[calc(1rem+env(safe-area-inset-top))] text-white">
+          <div className="w-full bg-[#141615] px-4 pb-10 tino-hero-safe-top text-white">
             <div className="mx-auto w-full max-w-5xl">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-lg font-black tracking-tight text-white">

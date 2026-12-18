@@ -111,7 +111,7 @@ export function LoginClient({
   return (
     <TinoAppFrame>
       {/* Full-bleed Dark Charcoal Hero */}
-      <header className="relative w-full overflow-hidden bg-[#141615] px-4 pb-10 pt-[calc(1.25rem+env(safe-area-inset-top))] text-white">
+      <header className="relative w-full overflow-hidden bg-[#141615] px-4 pb-10 tino-hero-safe-top text-white">
         <div
           className="pointer-events-none absolute -right-10 -top-10 h-44 w-44 rounded-full opacity-35 blur-2xl"
           style={{

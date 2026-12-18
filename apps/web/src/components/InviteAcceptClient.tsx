@@ -121,7 +121,7 @@ export function InviteAcceptClient({
 
   return (
     <TinoAppFrame>
-      <header className="relative w-full overflow-hidden bg-[#141615] px-4 pb-9 pt-[calc(1rem+env(safe-area-inset-top))] text-white">
+      <header className="relative w-full overflow-hidden bg-[#141615] px-4 pb-9 tino-hero-safe-top text-white">
         <div
           className="pointer-events-none absolute -right-8 -top-8 h-40 w-40 rounded-full opacity-35 blur-2xl"
           style={{

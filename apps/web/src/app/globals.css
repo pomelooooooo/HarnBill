@@ -60,3 +60,13 @@
     transparent 8px
   );
 }
+
+.tino-hero-safe-top {
+  padding-top: calc(env(safe-area-inset-top, 0px) + 3.25rem);
+}
+
+@media (min-width: 768px) {
+  .tino-hero-safe-top {
+    padding-top: 1.5rem;
+  }
+}
