@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import type { UserProfile } from "@harnbill/core";
 import { findUserById, upsertExternalUser } from "./store";
 import { fetchSupabaseUserProfile, isUuid } from "./supabase-profile";
+import { isSupabaseConfigured } from "./supabase-server";
 
 export const SESSION_COOKIE_NAME = "harnbill_session";
 const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 30; // 30 days
@@ -75,15 +76,15 @@ export async function getCurrentUser(): Promise<UserProfile | null> {
     ) as { uid?: string };
     if (!parsed.uid) return null;
 
-    const local = findUserById(parsed.uid);
-    if (local) return local;
-
-    if (isUuid(parsed.uid)) {
+    if (isSupabaseConfigured() && isUuid(parsed.uid)) {
       const remote = await fetchSupabaseUserProfile(parsed.uid);
       if (remote) {
         return upsertExternalUser(remote.profile, remote.pinHash);
       }
     }
+
+    const local = findUserById(parsed.uid);
+    if (local) return local;
 
     return null;
   } catch {

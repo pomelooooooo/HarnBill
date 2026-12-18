@@ -78,7 +78,13 @@ export async function PATCH(req: NextRequest) {
         supabasePatch.biometric_enabled = body.biometricEnabled;
       }
       if (Object.keys(supabasePatch).length > 0) {
-        await updateSupabaseProfile(currentUser.id, supabasePatch);
+        const dbRes = await updateSupabaseProfile(currentUser.id, supabasePatch);
+        if (!dbRes.ok) {
+          return NextResponse.json(
+            { error: dbRes.error || "Failed to save profile to database" },
+            { status: 500 },
+          );
+        }
       }
     }
 

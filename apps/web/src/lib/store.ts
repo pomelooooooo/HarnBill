@@ -25,18 +25,24 @@ import {
   sbAcceptInvite,
   sbAddFriendshipByCode,
   sbCreateBill,
+  sbCreateRecurringRule,
   sbDeleteBill,
   sbDeleteChannel,
+  sbDeleteRecurringRule,
   sbGetBillById,
   sbGetBillByToken,
   sbGetInviteInfo,
   sbListBillsForUser,
   sbListChannelsForUser,
   sbListFriendsForUser,
+  sbListRecurringRulesForUser,
   sbRecordWebhookPayment,
   sbRemoveFriendship,
   sbSetSharePaidStatus,
+  sbToggleRecurringRule,
+  sbTriggerRecurringRuleNow,
   sbUpdateBill,
+  sbUpdateRecurringRule,
   sbUpsertChannel,
   sbVerifySlipForShare,
 } from "./supabase-store";
@@ -1702,9 +1708,12 @@ export async function verifySlipForShare(params: {
   };
 }
 
-export function listRecurringRulesForUser(
+export async function listRecurringRulesForUser(
   userId: string,
-): RecurringRuleRecord[] {
+): Promise<RecurringRuleRecord[]> {
+  if (isSupabaseConfigured() && isUuid(userId)) {
+    return sbListRecurringRulesForUser(userId);
+  }
   return getDemoState().recurringRules.filter((r) => r.ownerUserId === userId);
 }
 
@@ -1724,6 +1733,16 @@ export async function createRecurringRule(
     items?: RecurringRuleItemInput[];
   },
 ): Promise<RecurringRuleRecord> {
+  if (
+    isSupabaseConfigured() &&
+    input.ownerUserId &&
+    isUuid(input.ownerUserId)
+  ) {
+    return sbCreateRecurringRule({
+      ...input,
+      ownerUserId: input.ownerUserId,
+    });
+  }
   const state = getDemoState();
   const nextDate = new Date();
   nextDate.setMonth(nextDate.getMonth() + 1);
@@ -1773,6 +1792,9 @@ export async function updateRecurringRule(
   id: string,
   patch: Partial<Omit<RecurringRuleRecord, "id">>,
 ): Promise<RecurringRuleRecord | null> {
+  if (isSupabaseConfigured() && isUuid(id)) {
+    return sbUpdateRecurringRule(id, patch);
+  }
   const rule = getDemoState().recurringRules.find((r) => r.id === id);
   if (!rule) return null;
 
@@ -1806,6 +1828,9 @@ export async function updateRecurringRule(
 }
 
 export async function deleteRecurringRule(id: string): Promise<boolean> {
+  if (isSupabaseConfigured() && isUuid(id)) {
+    return sbDeleteRecurringRule(id);
+  }
   const state = getDemoState();
   const idx = state.recurringRules.findIndex((r) => r.id === id);
   if (idx === -1) return false;
@@ -1816,6 +1841,9 @@ export async function deleteRecurringRule(id: string): Promise<boolean> {
 export async function toggleRecurringRule(
   id: string,
 ): Promise<RecurringRuleRecord | null> {
+  if (isSupabaseConfigured() && isUuid(id)) {
+    return sbToggleRecurringRule(id);
+  }
   const rule = getDemoState().recurringRules.find((r) => r.id === id);
   if (!rule) return null;
   rule.active = !rule.active;
@@ -1829,6 +1857,9 @@ export async function triggerRecurringRuleNow(
     oneTimeItems?: RecurringOneTimeItemInput[];
   },
 ): Promise<BillRecord | null> {
+  if (isSupabaseConfigured() && isUuid(id)) {
+    return sbTriggerRecurringRuleNow(id, options);
+  }
   const state = getDemoState();
   const rule = state.recurringRules.find((r) => r.id === id);
   if (!rule) return null;

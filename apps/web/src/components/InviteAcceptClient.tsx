@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, Check, Copy, Receipt, UserPlus } from "lucide-react";
 import type { InviteInfo, UserProfile } from "@harnbill/core";
+import { HarnBillLogo } from "@/components/BrandLogos";
 import { LocalePill, useI18n } from "@/components/I18nProvider";
 import { OutlineMascotLoader } from "@/components/LoadingScreen";
 import { TinoAppFrame, getAvatarInitial } from "@/components/TinoPrimitives";
@@ -136,6 +137,9 @@ export function InviteAcceptClient({
             >
               <ArrowLeft size={16} />
             </Link>
+            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-white shadow-xs">
+              <HarnBillLogo size={28} />
+            </div>
             <div>
               <div className="text-sm font-black text-white">HarnBill</div>
               <div className="text-[11px] text-white/60">

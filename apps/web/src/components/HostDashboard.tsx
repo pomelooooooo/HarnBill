@@ -1212,10 +1212,23 @@ export function HostDashboard({
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.user) {
         setUser(data.user);
+        showToast(t("toast.profileSaved"), "success");
       } else {
-        setUser((prev) => ({ ...prev, avatarUrl: dataUrl }));
+        showToast(
+          data.error ??
+            (locale === "en"
+              ? "Failed to save profile photo"
+              : "บันทึกรูปโปรไฟล์ไม่สำเร็จ"),
+          "danger",
+        );
       }
-      showToast(t("toast.profileSaved"), "success");
+    } catch {
+      showToast(
+        locale === "en"
+          ? "Failed to save profile photo"
+          : "บันทึกรูปโปรไฟล์ไม่สำเร็จ",
+        "danger",
+      );
     } finally {
       setUploadingAvatar(false);
     }
@@ -1232,10 +1245,23 @@ export function HostDashboard({
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.user) {
         setUser(data.user);
+        showToast(t("toast.profileSaved"), "success");
       } else {
-        setUser((prev) => ({ ...prev, avatarUrl: undefined }));
+        showToast(
+          data.error ??
+            (locale === "en"
+              ? "Failed to remove profile photo"
+              : "ลบรูปโปรไฟล์ไม่สำเร็จ"),
+          "danger",
+        );
       }
-      showToast(t("toast.profileSaved"), "success");
+    } catch {
+      showToast(
+        locale === "en"
+          ? "Failed to remove profile photo"
+          : "ลบรูปโปรไฟล์ไม่สำเร็จ",
+        "danger",
+      );
     } finally {
       setUploadingAvatar(false);
     }
@@ -2622,8 +2648,31 @@ export function HostDashboard({
                       </div>
                     )}
 
-                    {/* Items summary */}
-                    <div className="mt-3 space-y-1 rounded-2xl bg-[#F6F7F6] p-3 text-[11px]">
+                    {/* Items summary + bundle totals */}
+                    <div className="mt-3 space-y-1.5 rounded-2xl bg-[#F6F7F6] p-3 text-[11px]">
+                      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1 border-b border-[#E5E8E5] pb-1.5">
+                        <span className="font-extrabold text-[#141615]">
+                          {locale === "en"
+                            ? `${rule.items.length} items in bundle`
+                            : `รวม ${rule.items.length} รายการในบิลนี้`}
+                        </span>
+                        <span className="rounded-full bg-[#EAF9E6] px-2 py-0.5 text-[10px] font-extrabold text-[#228B2E]">
+                          {(() => {
+                            const fixedSum = rule.items
+                              .filter((i) => i.pricingMode === "FIXED")
+                              .reduce(
+                                (s, i) => s + (i.fixedAmountSatang ?? 0),
+                                0,
+                              );
+                            const varCount = rule.items.filter(
+                              (i) => i.pricingMode === "VARIABLE",
+                            ).length;
+                            return locale === "en"
+                              ? `Fixed ${formatThb(fixedSum)}${varCount > 0 ? ` + ${varCount} var` : ""}`
+                              : `Fix ${formatThb(fixedSum)}${varCount > 0 ? ` + ผันแปร ${varCount}` : ""}`;
+                          })()}
+                        </span>
+                      </div>
                       {rule.items.map((item) => (
                         <div
                           key={item.id}
@@ -3347,15 +3396,22 @@ export function HostDashboard({
             className="max-h-[90vh] w-full max-w-[430px] overflow-y-auto rounded-t-[30px] bg-white p-5 shadow-2xl sm:rounded-[30px]"
           >
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-extrabold text-[#141615]">
-                {editingRuleId
-                  ? locale === "en"
-                    ? "Edit Monthly Bill"
-                    : "แก้ไขบิลรายเดือน"
-                  : locale === "en"
-                    ? "New Monthly Bill"
-                    : "สร้างบิลรายเดือนใหม่"}
-              </h3>
+              <div>
+                <h3 className="text-base font-extrabold text-[#141615]">
+                  {editingRuleId
+                    ? locale === "en"
+                      ? "Edit Monthly Bill Bundle"
+                      : "แก้ไขบิลรายเดือน"
+                    : locale === "en"
+                      ? "New Monthly Bill Bundle"
+                      : "สร้างบิลรายเดือนใหม่"}
+                </h3>
+                <p className="mt-0.5 text-[11px] text-[#5A625B]">
+                  {locale === "en"
+                    ? "Combine multiple fixed & variable items (e.g. rent + water + electric) into 1 monthly bill."
+                    : "รวมหลายรายการทั้งยอดคงที่และผันแปร (เช่น ค่าห้อง + ค่าไฟ + ค่าน้ำ + ค่าเน็ต) ใน 1 บิลได้"}
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={() => setBuilderOpen(false)}
@@ -3526,6 +3582,26 @@ export function HostDashboard({
               </div>
 
               <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-extrabold text-[#141615]">
+                    {locale === "en"
+                      ? `Expense Items (${builderItems.length})`
+                      : `รายการค่าใช้จ่ายในบิลนี้ (${builderItems.length})`}
+                  </span>
+                  <span className="rounded-full bg-[#EAF9E6] px-2.5 py-0.5 text-[10px] font-extrabold text-[#228B2E]">
+                    {(() => {
+                      const fixedBaht = builderItems
+                        .filter((x) => x.pricingMode === "FIXED")
+                        .reduce((s, x) => s + (Number(x.amountBaht) || 0), 0);
+                      const varCount = builderItems.filter(
+                        (x) => x.pricingMode === "VARIABLE",
+                      ).length;
+                      return locale === "en"
+                        ? `Fixed ฿${fixedBaht.toLocaleString("en-US")}${varCount > 0 ? ` + ${varCount} variable` : ""}`
+                        : `ยอด Fix ฿${fixedBaht.toLocaleString("en-US")}${varCount > 0 ? ` + ผันแปร ${varCount} รายการ` : ""}`;
+                    })()}
+                  </span>
+                </div>
                 {builderItems.map((bi, idx) => (
                   <div
                     key={bi.id}
@@ -3643,11 +3719,11 @@ export function HostDashboard({
                       },
                     ])
                   }
-                  className="text-xs font-extrabold text-[#2EA63A]"
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-[#2EA63A]/50 bg-[#EAF9E6]/50 py-2.5 text-xs font-extrabold text-[#228B2E] transition hover:bg-[#EAF9E6]"
                 >
                   {locale === "en"
-                    ? "+ Add item to bundle"
-                    : "+ เพิ่มรายการในชุดนี้"}
+                    ? "+ Add Expense Item to Bill"
+                    : "+ เพิ่มรายการค่าใช้จ่ายในบิลนี้"}
                 </button>
               </div>
 

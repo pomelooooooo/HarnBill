@@ -89,17 +89,20 @@ export async function GET(
           >
             <div
               style={{
-                width: 44,
-                height: 44,
-                borderRadius: 12,
-                background: "#14b8a6",
+                width: 48,
+                height: 48,
+                borderRadius: 14,
+                background: "#6CE052",
+                color: "#141615",
+                border: "3px solid #141615",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
-                fontSize: 24,
+                fontSize: 30,
+                fontWeight: 900,
               }}
             >
-              ฿
+              ÷
             </div>
             HarnBill PromptPay
           </div>

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Fingerprint, X } from "lucide-react";
 import type { UserProfile } from "@harnbill/core";
+import { HarnBillLogo } from "@/components/BrandLogos";
 import { useI18n } from "@/components/I18nProvider";
 
 const WEBAUTHN_CRED_PREFIX = "harnbill_webauthn_cred_";
@@ -409,8 +410,8 @@ export function PinLockOverlay({
           )}
         </div>
 
-        <div className="tino-green-grad mx-auto flex h-14 w-14 items-center justify-center rounded-2xl text-2xl font-black text-white shadow-lg">
-          ฿
+        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-white shadow-lg">
+          <HarnBillLogo size={44} />
         </div>
 
         <h3 className="mt-3 text-lg font-black text-white">

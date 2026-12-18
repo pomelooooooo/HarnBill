@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Lock } from "lucide-react";
 import { LocalePill, useI18n } from "@/components/I18nProvider";
+import { HarnBillLogo } from "@/components/BrandLogos";
 import { OutlineMascotLoader } from "@/components/LoadingScreen";
 import { TinoAppFrame } from "@/components/TinoPrimitives";
 
@@ -54,8 +55,8 @@ export function LoginClient({
         <div className="relative z-10 mx-auto w-full max-w-md">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2.5">
-              <div className="tino-green-grad flex h-10 w-10 items-center justify-center rounded-2xl text-xl font-black text-white shadow-md">
-                ฿
+              <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-white shadow-md">
+                <HarnBillLogo size={36} />
               </div>
               <div>
                 <h1 className="text-lg font-black tracking-tight text-white">

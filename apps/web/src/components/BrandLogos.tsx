@@ -20,6 +20,29 @@ import {
   type ThaiBankCode,
 } from "@harnbill/core";
 
+export function HarnBillLogo({
+  size = 36,
+  inverted = false,
+  className = "",
+}: {
+  size?: number;
+  inverted?: boolean;
+  className?: string;
+}) {
+  return (
+    <img
+      src="/images/harn-bill-mascot-logo.png"
+      alt="HarnBill"
+      width={size}
+      height={size}
+      style={{ width: size, height: size }}
+      className={`shrink-0 object-contain ${
+        inverted ? "brightness-0 invert" : ""
+      } ${className}`}
+    />
+  );
+}
+
 export function BankLogo({
   code,
   size = 36,

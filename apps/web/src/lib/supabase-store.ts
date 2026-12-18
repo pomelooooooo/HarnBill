@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import {
+  calculateRecurringMonthlyBill,
   calculateSplit,
   detectPromptPayTargetType,
   parseBotSlipQr,
@@ -7,6 +8,9 @@ import {
   type BillParticipantInput,
   type FriendRecord,
   type InviteInfo,
+  type RecurringOneTimeItemInput,
+  type RecurringRuleItemInput,
+  type RecurringServiceId,
   type ShareStatus,
   type ThaiBankCode,
   type UserProfile,
@@ -17,6 +21,7 @@ import type {
   BillShareRecord,
   CreateBillInput,
   PaymentChannelRecord,
+  RecurringRuleRecord,
   SlipVerificationRecord,
 } from "./store";
 import { isUuid } from "./supabase-profile";
@@ -1191,4 +1196,420 @@ export async function sbRecordWebhookPayment(params: {
     billStatus,
     transRef: params.transRef,
   };
+}
+
+// ============================================================================
+// Recurring Rules (Multi-Item Monthly Bundles)
+// ============================================================================
+
+function parseMetaFromDescription(raw?: unknown): { bankCode?: ThaiBankCode } {
+  if (typeof raw !== "string" || !raw.startsWith("{")) return {};
+  try {
+    const parsed = JSON.parse(raw) as { bankCode?: ThaiBankCode };
+    return parsed ?? {};
+  } catch {
+    return {};
+  }
+}
+
+function mapDbRecurringRow(row: Record<string, unknown>): RecurringRuleRecord {
+  const meta = parseMetaFromDescription(row.description);
+  const rawParticipants = Array.isArray(row.member_shares_json)
+    ? (row.member_shares_json as Array<{ id?: string; name?: string }>)
+    : [];
+  const participants = rawParticipants.map((p, idx) => ({
+    id: String(p.id || `p-${idx + 1}`),
+    name: String(p.name || "เพื่อน"),
+  }));
+
+  const rawItems = Array.isArray(row.items_json)
+    ? (row.items_json as RecurringRuleItemInput[])
+    : [];
+
+  const totalFromItems = rawItems.reduce(
+    (sum, i) =>
+      sum +
+      (i.pricingMode === "FIXED"
+        ? (i.fixedAmountSatang ?? 0)
+        : (i.lastAmountSatang ?? 0)),
+    0,
+  );
+
+  const amountSatang =
+    totalFromItems > 0
+      ? totalFromItems
+      : Number(row.fixed_amount_satang ?? 0);
+
+  const hasVariable = rawItems.some((i) => i.pricingMode === "VARIABLE");
+  const ruleType: "FIXED" | "VARIABLE" = hasVariable
+    ? "VARIABLE"
+    : row.rule_type === "VARIABLE"
+      ? "VARIABLE"
+      : "FIXED";
+
+  return {
+    id: String(row.id),
+    ownerUserId: String(row.owner_id),
+    title: String(row.title ?? "บิลรายเดือน"),
+    serviceId:
+      typeof row.service_id === "string"
+        ? (row.service_id as RecurringServiceId)
+        : null,
+    bankCode: meta.bankCode,
+    ruleType,
+    dayOfMonth: Number(row.day_of_month ?? 1),
+    amountSatang,
+    paymentChannelId: row.payment_channel_id
+      ? String(row.payment_channel_id)
+      : "",
+    participants,
+    items:
+      rawItems.length > 0
+        ? rawItems
+        : [
+            {
+              id: `item-${String(row.id).slice(0, 6)}`,
+              name: String(row.title ?? "รายการ"),
+              pricingMode: ruleType,
+              fixedAmountSatang: ruleType === "FIXED" ? amountSatang : undefined,
+              lastAmountSatang:
+                ruleType === "VARIABLE" ? amountSatang : undefined,
+              splitMode: "EQUAL",
+            },
+          ],
+    active: row.is_active !== false,
+    nextRunDate: String(
+      row.next_run_date ?? new Date().toISOString().slice(0, 10),
+    ),
+    lastRunDate: row.last_run_date ? String(row.last_run_date) : undefined,
+  };
+}
+
+export async function sbListRecurringRulesForUser(
+  userId: string,
+): Promise<RecurringRuleRecord[]> {
+  const sb = getSupabaseAdmin();
+  if (!sb || !isUuid(userId)) return [];
+
+  const { data } = await sb
+    .from("recurring_rules")
+    .select("*")
+    .eq("owner_id", userId)
+    .order("created_at", { ascending: false });
+
+  return (data ?? []).map((row) =>
+    mapDbRecurringRow(row as Record<string, unknown>),
+  );
+}
+
+export async function sbCreateRecurringRule(
+  input: Omit<
+    RecurringRuleRecord,
+    "id" | "nextRunDate" | "active" | "items" | "ownerUserId"
+  > & {
+    ownerUserId: string;
+    items?: RecurringRuleItemInput[];
+  },
+): Promise<RecurringRuleRecord> {
+  const sb = getSupabaseAdmin()!;
+  const nextDate = new Date();
+  nextDate.setMonth(nextDate.getMonth() + 1);
+  nextDate.setDate(Math.min(Math.max(input.dayOfMonth, 1), 28));
+
+  const items: RecurringRuleItemInput[] =
+    input.items && input.items.length > 0
+      ? input.items
+      : [
+          {
+            id: `item-${randomToken(3)}`,
+            name: input.title,
+            pricingMode: input.ruleType,
+            fixedAmountSatang:
+              input.ruleType === "FIXED" ? input.amountSatang : undefined,
+            lastAmountSatang:
+              input.ruleType === "VARIABLE" ? input.amountSatang : undefined,
+            splitMode: "EQUAL",
+          },
+        ];
+
+  const hasVariable = items.some((i) => i.pricingMode === "VARIABLE");
+  const totalSatang = items.reduce(
+    (sum, i) =>
+      sum +
+      (i.pricingMode === "FIXED"
+        ? (i.fixedAmountSatang ?? 0)
+        : (i.lastAmountSatang ?? 0)),
+    0,
+  );
+
+  const channelId =
+    input.paymentChannelId && isUuid(input.paymentChannelId)
+      ? input.paymentChannelId
+      : null;
+
+  const { data, error } = await sb
+    .from("recurring_rules")
+    .insert({
+      owner_id: input.ownerUserId,
+      payment_channel_id: channelId,
+      title: input.title,
+      description: input.bankCode
+        ? JSON.stringify({ bankCode: input.bankCode })
+        : null,
+      service_id: input.serviceId ?? null,
+      rule_type: hasVariable ? "VARIABLE" : input.ruleType,
+      split_mode: "ITEMIZED",
+      fixed_amount_satang: totalSatang > 0 ? totalSatang : input.amountSatang,
+      member_shares_json: input.participants,
+      items_json: items,
+      day_of_month: Math.min(Math.max(input.dayOfMonth, 1), 31),
+      next_run_date: nextDate.toISOString().slice(0, 10),
+      is_active: true,
+    })
+    .select("*")
+    .single();
+
+  if (error || !data) {
+    throw new Error(error?.message ?? "Failed to create recurring rule");
+  }
+  return mapDbRecurringRow(data as Record<string, unknown>);
+}
+
+export async function sbUpdateRecurringRule(
+  id: string,
+  patch: Partial<Omit<RecurringRuleRecord, "id">>,
+): Promise<RecurringRuleRecord | null> {
+  const sb = getSupabaseAdmin();
+  if (!sb || !isUuid(id)) return null;
+
+  const dbPatch: Record<string, unknown> = {};
+  if (patch.title !== undefined) dbPatch.title = patch.title;
+  if (patch.serviceId !== undefined) dbPatch.service_id = patch.serviceId;
+  if (patch.bankCode !== undefined) {
+    dbPatch.description = JSON.stringify({ bankCode: patch.bankCode });
+  }
+  if (patch.dayOfMonth !== undefined) {
+    dbPatch.day_of_month = Math.min(Math.max(patch.dayOfMonth, 1), 31);
+  }
+  if (patch.paymentChannelId !== undefined) {
+    dbPatch.payment_channel_id = isUuid(patch.paymentChannelId)
+      ? patch.paymentChannelId
+      : null;
+  }
+  if (patch.participants !== undefined) {
+    dbPatch.member_shares_json = patch.participants;
+  }
+  if (patch.active !== undefined) {
+    dbPatch.is_active = patch.active;
+  }
+  if (patch.items !== undefined && patch.items.length > 0) {
+    dbPatch.items_json = patch.items;
+    dbPatch.rule_type = patch.items.some((i) => i.pricingMode === "VARIABLE")
+      ? "VARIABLE"
+      : "FIXED";
+    dbPatch.fixed_amount_satang = patch.items.reduce(
+      (sum, i) =>
+        sum +
+        (i.pricingMode === "FIXED"
+          ? (i.fixedAmountSatang ?? 0)
+          : (i.lastAmountSatang ?? 0)),
+      0,
+    );
+  } else if (patch.amountSatang !== undefined) {
+    dbPatch.fixed_amount_satang = patch.amountSatang;
+  }
+
+  const { data, error } = await sb
+    .from("recurring_rules")
+    .update(dbPatch)
+    .eq("id", id)
+    .select("*")
+    .maybeSingle();
+
+  if (error || !data) return null;
+  return mapDbRecurringRow(data as Record<string, unknown>);
+}
+
+export async function sbToggleRecurringRule(
+  id: string,
+): Promise<RecurringRuleRecord | null> {
+  const sb = getSupabaseAdmin();
+  if (!sb || !isUuid(id)) return null;
+
+  const { data: current } = await sb
+    .from("recurring_rules")
+    .select("is_active")
+    .eq("id", id)
+    .maybeSingle();
+
+  if (!current) return null;
+  return sbUpdateRecurringRule(id, { active: !current.is_active });
+}
+
+export async function sbDeleteRecurringRule(id: string): Promise<boolean> {
+  const sb = getSupabaseAdmin();
+  if (!sb || !isUuid(id)) return false;
+
+  const { error } = await sb.from("recurring_rules").delete().eq("id", id);
+  return !error;
+}
+
+export async function sbTriggerRecurringRuleNow(
+  id: string,
+  options?: {
+    itemAmounts?: Record<string, number>;
+    oneTimeItems?: RecurringOneTimeItemInput[];
+  },
+): Promise<BillRecord | null> {
+  const sb = getSupabaseAdmin();
+  if (!sb || !isUuid(id)) return null;
+
+  const { data: row } = await sb
+    .from("recurring_rules")
+    .select("*")
+    .eq("id", id)
+    .maybeSingle();
+
+  if (!row) return null;
+  const rule = mapDbRecurringRow(row as Record<string, unknown>);
+
+  const calc = calculateRecurringMonthlyBill({
+    participants: rule.participants,
+    items: rule.items,
+    actualAmountsByItemId: options?.itemAmounts,
+    oneTimeItems: options?.oneTimeItems,
+  });
+
+  const updatedItems = rule.items.map((item) => {
+    const calculated = calc.items.find((c) => c.id === item.id);
+    if (calculated && item.pricingMode === "VARIABLE") {
+      return { ...item, lastAmountSatang: calculated.actualAmountSatang };
+    }
+    return item;
+  });
+
+  const today = new Date().toISOString().slice(0, 10);
+  await sb
+    .from("recurring_rules")
+    .update({
+      items_json: updatedItems,
+      fixed_amount_satang: calc.grandTotalSatang,
+      last_run_date: today,
+    })
+    .eq("id", id);
+
+  let channelId: string | null =
+    rule.paymentChannelId && isUuid(rule.paymentChannelId)
+      ? rule.paymentChannelId
+      : null;
+
+  if (!channelId) {
+    const channels = await sbListChannelsForUser(rule.ownerUserId);
+    if (channels.length > 0) channelId = channels[0]!.id;
+  }
+
+  const monthLabel = new Date().toLocaleDateString("th-TH", {
+    month: "short",
+    year: "numeric",
+  });
+
+  const { data: billRow, error: billErr } = await sb
+    .from("bills")
+    .insert({
+      owner_id: rule.ownerUserId,
+      payment_channel_id: channelId,
+      recurring_rule_id: rule.id,
+      title: `${rule.title} (${monthLabel})`,
+      split_mode: "ITEMIZED",
+      status: "OPEN",
+      subtotal_satang: calc.grandTotalSatang,
+      discount_satang: 0,
+      service_charge_bps: 0,
+      vat_bps: 0,
+      grand_total_satang: calc.grandTotalSatang,
+    })
+    .select("*")
+    .single();
+
+  if (billErr || !billRow) {
+    throw new Error(billErr?.message ?? "Failed to create recurring bill");
+  }
+
+  const billId = String(billRow.id);
+
+  // Match participants with friends / owner profile
+  const friends = await sbListFriendsForUser(rule.ownerUserId);
+  const friendByName = new Map<string, string>();
+  for (const f of friends) {
+    friendByName.set(f.displayName.trim().toLowerCase(), f.userId);
+  }
+  const { data: ownerProf } = await sb
+    .from("profiles")
+    .select("display_name")
+    .eq("id", rule.ownerUserId)
+    .maybeSingle();
+  if (ownerProf?.display_name) {
+    friendByName.set(
+      String(ownerProf.display_name).trim().toLowerCase(),
+      rule.ownerUserId,
+    );
+  }
+
+  const sharesPayload = calc.shares.map((s) => ({
+    bill_id: billId,
+    user_id: friendByName.get(s.name.trim().toLowerCase()) ?? null,
+    member_name: s.name,
+    amount_satang: s.totalSatang,
+    paid_satang: 0,
+    status: "UNPAID",
+    guest_token_hash: randomToken(8),
+  }));
+
+  const { data: insertedShares } = await sb
+    .from("bill_shares")
+    .insert(sharesPayload)
+    .select("*");
+
+  const participantToShareId = new Map<string, string>();
+  calc.shares.forEach((s, idx) => {
+    const sh = insertedShares?.[idx];
+    if (sh) participantToShareId.set(s.participantId, String(sh.id));
+  });
+
+  for (let idx = 0; idx < calc.items.length; idx++) {
+    const item = calc.items[idx]!;
+    const { data: insertedItem } = await sb
+      .from("bill_items")
+      .insert({
+        bill_id: billId,
+        name: item.name,
+        quantity: 1,
+        unit_price_satang: item.actualAmountSatang,
+        total_satang: item.actualAmountSatang,
+        sort_order: idx,
+      })
+      .select("id")
+      .single();
+
+    if (insertedItem) {
+      const assignees = Object.entries(item.sharesByParticipantId)
+        .filter(([, amt]) => amt > 0)
+        .map(([pid]) => participantToShareId.get(pid))
+        .filter((sid): sid is string => Boolean(sid))
+        .map((sid) => ({
+          bill_item_id: String(insertedItem.id),
+          bill_share_id: sid,
+          weight: 1,
+        }));
+      if (assignees.length > 0) {
+        await sb.from("bill_item_assignments").insert(assignees);
+      }
+    }
+  }
+
+  const hydrated = await hydrateBills(
+    [billRow as Record<string, unknown>],
+    rule.ownerUserId,
+  );
+  return hydrated[0] ?? null;
 }

@@ -136,7 +136,9 @@ export async function upsertSupabaseProfileFromAuthUser(
   const upsertPayload = {
     id: authUser.id,
     display_name: existingRow?.display_name?.trim() || fullName,
-    avatar_url: existingRow?.avatar_url ?? avatarUrl,
+    avatar_url: existingRow?.avatar_url?.trim()
+      ? existingRow.avatar_url
+      : avatarUrl,
     avatar_color: existingRow?.avatar_color?.trim() || "#2EA63A",
     auth_provider: existingRow?.auth_provider || provider,
     friend_code: friendCode,
@@ -165,9 +167,24 @@ export async function upsertSupabaseProfileFromAuthUser(
 export async function updateSupabaseProfile(
   userId: string,
   patch: Record<string, unknown>,
-): Promise<void> {
+): Promise<{ ok: boolean; error?: string }> {
   const supabase = getSupabaseAdmin();
-  if (!supabase || !isUuid(userId)) return;
+  if (!supabase || !isUuid(userId)) {
+    return { ok: true };
+  }
 
-  await supabase.from("profiles").update(patch).eq("id", userId);
+  const { data, error } = await supabase
+    .from("profiles")
+    .update(patch)
+    .eq("id", userId)
+    .select("id")
+    .maybeSingle();
+
+  if (error) {
+    return { ok: false, error: error.message };
+  }
+  if (!data) {
+    return { ok: false, error: "Profile record not found in Supabase" };
+  }
+  return { ok: true };
 }

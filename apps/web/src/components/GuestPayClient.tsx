@@ -32,7 +32,7 @@ import type {
   SlipVerificationRecord,
 } from "@/lib/store";
 import BankPickerGrid from "@/components/BankPickerGrid";
-import { BankLogo, PromptPayLogo } from "@/components/BrandLogos";
+import { BankLogo, HarnBillLogo, PromptPayLogo } from "@/components/BrandLogos";
 import { LocalePill, useI18n } from "@/components/I18nProvider";
 import { OutlineMascotLoader } from "@/components/LoadingScreen";
 import { PaymentSuccessOverlay } from "@/components/PaymentSuccessOverlay";
@@ -552,8 +552,8 @@ export function GuestPayClient({
               <ArrowLeft size={16} />
             </Link>
             <Link href="/" className="flex items-center gap-2">
-              <span className="tino-green-grad flex h-8 w-8 items-center justify-center rounded-xl text-sm font-black text-white">
-                ฿
+              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-white shadow-xs">
+                <HarnBillLogo size={28} />
               </span>
               <span className="text-sm font-extrabold tracking-tight text-white">
                 HarnBill

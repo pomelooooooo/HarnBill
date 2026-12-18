@@ -22,7 +22,7 @@ export default async function HomePage() {
       listFriendsForUser(user.id),
       listBillsForUser(user),
       listChannelsForUser(user.id),
-      Promise.resolve(listRecurringRulesForUser(user.id)),
+      listRecurringRulesForUser(user.id),
     ]);
 
   return (
