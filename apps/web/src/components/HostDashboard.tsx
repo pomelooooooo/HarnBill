@@ -54,6 +54,7 @@ import BankPickerGrid from "@/components/BankPickerGrid";
 import { BankLogo, PromptPayLogo, ServiceLogo } from "@/components/BrandLogos";
 import { FriendQrModal } from "@/components/FriendQrModal";
 import { LocalePill, useI18n } from "@/components/I18nProvider";
+import { OutlineMascotLoader } from "@/components/LoadingScreen";
 import { PaymentSuccessOverlay } from "@/components/PaymentSuccessOverlay";
 import {
   PinLockOverlay,
@@ -1815,7 +1816,11 @@ export function HostDashboard({
             <div className="mt-5 grid grid-cols-5 gap-2 text-center">
               <label className="flex cursor-pointer flex-col items-center gap-1">
                 <span className="flex h-11 w-11 items-center justify-center rounded-full border border-white/15 bg-white/10 text-white">
-                  <Camera size={18} />
+                  {ocrLoading ? (
+                    <OutlineMascotLoader size={24} inverted />
+                  ) : (
+                    <Camera size={18} />
+                  )}
                 </span>
                 <span className="text-[10px] font-bold text-white/75">
                   {ocrLoading ? "OCR..." : "AI OCR"}
@@ -2154,9 +2159,16 @@ export function HostDashboard({
             <button
               type="submit"
               disabled={creatingBill}
-              className="tino-green-btn w-full rounded-2xl py-3.5 text-sm font-extrabold text-white"
+              className="tino-green-btn inline-flex w-full items-center justify-center gap-2 rounded-2xl py-3.5 text-sm font-extrabold text-white disabled:opacity-60"
             >
-              {creatingBill ? t("create.submitting") : t("create.submit")}
+              {creatingBill ? (
+                <>
+                  <OutlineMascotLoader size={24} inverted />
+                  <span>{t("create.submitting")}</span>
+                </>
+              ) : (
+                t("create.submit")
+              )}
             </button>
           </div>
         </form>
@@ -2613,9 +2625,10 @@ export function HostDashboard({
               <button
                 type="submit"
                 disabled={savingProfile}
-                className="tino-green-btn mt-3.5 w-full rounded-xl py-2.5 text-xs font-extrabold text-white"
+                className="tino-green-btn mt-3.5 inline-flex w-full items-center justify-center gap-2 rounded-xl py-2.5 text-xs font-extrabold text-white disabled:opacity-60"
               >
-                {t("prof.save")}
+                {savingProfile && <OutlineMascotLoader size={24} inverted />}
+                <span>{t("prof.save")}</span>
               </button>
             </form>
 
@@ -2972,11 +2985,16 @@ export function HostDashboard({
                 type="button"
                 disabled={issuingRule}
                 onClick={() => void handleConfirmIssueRule()}
-                className="tino-green-btn w-full rounded-2xl py-3.5 text-sm font-extrabold text-white"
+                className="tino-green-btn inline-flex w-full items-center justify-center gap-2 rounded-2xl py-3.5 text-sm font-extrabold text-white disabled:opacity-60"
               >
-                {issuingRule
-                  ? t("create.submitting")
-                  : t("rec.issueBtn")}
+                {issuingRule ? (
+                  <>
+                    <OutlineMascotLoader size={24} inverted />
+                    <span>{t("create.submitting")}</span>
+                  </>
+                ) : (
+                  t("rec.issueBtn")
+                )}
               </button>
             </div>
           </div>

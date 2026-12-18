@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ArrowLeft, Check, Copy, Receipt, UserPlus } from "lucide-react";
 import type { InviteInfo, UserProfile } from "@harnbill/core";
 import { LocalePill, useI18n } from "@/components/I18nProvider";
+import { OutlineMascotLoader } from "@/components/LoadingScreen";
 import { TinoAppFrame, getAvatarInitial } from "@/components/TinoPrimitives";
 
 export interface InviteAcceptClientProps {
@@ -149,8 +150,8 @@ export function InviteAcceptClient({
 
       <main className="relative z-10 -mt-5 mx-auto w-full max-w-2xl flex-1 space-y-4 px-4 pb-[calc(2.5rem+env(safe-area-inset-bottom))]">
         {loadingInvite ? (
-          <div className="rounded-[26px] border border-[#E5E8E5] bg-white p-8 text-center text-xs font-bold text-[#5A625B] shadow-xs">
-            Loading...
+          <div className="flex flex-col items-center justify-center rounded-[26px] border border-[#E5E8E5] bg-white p-8 text-center shadow-xs">
+            <OutlineMascotLoader size={36} />
           </div>
         ) : !invite ? (
           <section className="rounded-[26px] border border-[#E5E8E5] bg-white p-6 text-center shadow-xs">
@@ -250,7 +251,11 @@ export function InviteAcceptClient({
                   onClick={() => void handleAcceptInvite()}
                   className="tino-green-btn inline-flex w-full items-center justify-center gap-2 rounded-full py-3.5 text-xs font-extrabold text-white transition active:scale-[0.98] disabled:opacity-60"
                 >
-                  <UserPlus size={15} />
+                  {accepting ? (
+                    <OutlineMascotLoader size={24} inverted />
+                  ) : (
+                    <UserPlus size={15} />
+                  )}
                   <span>
                     {accepting
                       ? t("invite.accepting")

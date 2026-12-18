@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Lock } from "lucide-react";
 import type { AuthProvider } from "@harnbill/core";
 import { LocalePill, useI18n } from "@/components/I18nProvider";
+import { OutlineMascotLoader } from "@/components/LoadingScreen";
 import { TinoAppFrame } from "@/components/TinoPrimitives";
 
 export interface LoginClientProps {
@@ -293,13 +294,18 @@ export function LoginClient({
             <button
               type="submit"
               disabled={submitting}
-              className="tino-green-btn w-full rounded-full py-2.5 text-xs font-extrabold text-white transition active:scale-[0.99] disabled:opacity-60"
+              className="tino-green-btn inline-flex w-full items-center justify-center gap-2 rounded-full py-2.5 text-xs font-extrabold text-white transition active:scale-[0.99] disabled:opacity-60"
             >
-              {submitting
-                ? t("login.loading")
-                : authTab === "login"
-                  ? t("login.submitLogin")
-                  : t("login.submitRegister")}
+              {submitting ? (
+                <>
+                  <OutlineMascotLoader size={24} inverted />
+                  <span>{t("login.loading")}</span>
+                </>
+              ) : authTab === "login" ? (
+                t("login.submitLogin")
+              ) : (
+                t("login.submitRegister")
+              )}
             </button>
           </form>
         </section>

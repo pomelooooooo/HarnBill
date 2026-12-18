@@ -19,11 +19,17 @@
   --runner-size: 144px;
   width: var(--runner-size);
   height: var(--runner-size);
-  background-image: url("/images/harn-bill-runner-8f.png");
+  display: inline-block;
+  flex-shrink: 0;
+  background-image: url("/images/harn-bill-runner-outline-8f.png");
   background-size: 800% 100%;
   background-repeat: no-repeat;
   background-position: 0 0;
-  animation: harnbill-run-8f 0.72s steps(8) infinite;
+  animation: harnbill-run-8f 1.12s steps(8) infinite;
+}
+
+.harnbill-runner-sprite--inverted {
+  filter: brightness(0) invert(1);
 }
 
 @keyframes harnbill-run-8f {
@@ -36,11 +42,10 @@
 }
 
 .harnbill-runner-fallback {
-  width: 144px;
-  height: 144px;
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   animation: harnbill-bounce 0.72s ease-in-out infinite alternate;
 }
 
@@ -49,7 +54,7 @@
     transform: translateY(0);
   }
   to {
-    transform: translateY(-10px);
+    transform: translateY(-8px);
   }
 }
 

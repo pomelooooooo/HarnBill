@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { createClient } from "@supabase/supabase-js";
+import { OutlineMascotLoader } from "@/components/LoadingScreen";
 import { TinoAppFrame } from "@/components/TinoPrimitives";
 
 export default function AuthCallbackPage() {
@@ -113,8 +114,10 @@ export default function AuthCallbackPage() {
         <div className="tino-green-grad flex h-16 w-16 items-center justify-center rounded-3xl text-2xl font-black text-white shadow-lg">
           ฿
         </div>
-        <div className="mt-5 h-6 w-6 animate-spin rounded-full border-2 border-white/20 border-t-[#6CE052]" />
-        <h1 className="mt-4 text-base font-extrabold text-white">
+        <div className="mt-5">
+          <OutlineMascotLoader size={112} inverted />
+        </div>
+        <h1 className="mt-3 text-base font-extrabold text-white">
           {statusText}
         </h1>
         <p className="mt-1 text-xs text-white/60">

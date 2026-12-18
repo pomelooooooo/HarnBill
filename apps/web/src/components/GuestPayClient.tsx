@@ -33,6 +33,7 @@ import type {
 import BankPickerGrid from "@/components/BankPickerGrid";
 import { BankLogo, PromptPayLogo } from "@/components/BrandLogos";
 import { LocalePill, useI18n } from "@/components/I18nProvider";
+import { OutlineMascotLoader } from "@/components/LoadingScreen";
 import { PaymentSuccessOverlay } from "@/components/PaymentSuccessOverlay";
 import {
   SplitAmountText,
@@ -832,7 +833,11 @@ export function GuestPayClient({
 
               <div className="mt-3.5 flex gap-2">
                 <label className="flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-2xl bg-[#6CE052] px-4 py-3 text-xs font-extrabold text-[#141615] transition hover:brightness-95">
-                  <Upload size={15} />
+                  {verifyingSlip ? (
+                    <OutlineMascotLoader size={24} />
+                  ) : (
+                    <Upload size={15} />
+                  )}
                   <span>
                     {verifyingSlip
                       ? t("guest.verifyingSlip")
