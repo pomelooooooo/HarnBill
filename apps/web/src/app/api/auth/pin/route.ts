@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentUser, hashPin, verifyPin } from "@/lib/auth";
 import { getUserPinHash, setUserPinHash, updateUserProfile } from "@/lib/store";
+import { isUuid, updateSupabaseProfile } from "@/lib/supabase-profile";
 
 export async function POST(req: NextRequest) {
   try {
@@ -29,7 +30,16 @@ export async function POST(req: NextRequest) {
         const withBio = updateUserProfile(currentUser.id, {
           biometricEnabled: body.biometricEnabled,
         });
+        if (isUuid(currentUser.id)) {
+          await updateSupabaseProfile(currentUser.id, {
+            pin_hash: hashed,
+            biometric_enabled: body.biometricEnabled,
+          });
+        }
         return NextResponse.json({ ok: true, valid: true, user: withBio ?? updated });
+      }
+      if (isUuid(currentUser.id)) {
+        await updateSupabaseProfile(currentUser.id, { pin_hash: hashed });
       }
       return NextResponse.json({ ok: true, valid: true, user: updated });
     }
@@ -63,6 +73,11 @@ export async function POST(req: NextRequest) {
       const updated = updateUserProfile(currentUser.id, {
         biometricEnabled: nextBio,
       });
+      if (isUuid(currentUser.id)) {
+        await updateSupabaseProfile(currentUser.id, {
+          biometric_enabled: nextBio,
+        });
+      }
       return NextResponse.json({ ok: true, valid: true, user: updated });
     }
 
@@ -71,6 +86,12 @@ export async function POST(req: NextRequest) {
       const updated = updateUserProfile(currentUser.id, {
         biometricEnabled: false,
       });
+      if (isUuid(currentUser.id)) {
+        await updateSupabaseProfile(currentUser.id, {
+          pin_hash: null,
+          biometric_enabled: false,
+        });
+      }
       return NextResponse.json({ ok: true, valid: true, user: updated });
     }
 

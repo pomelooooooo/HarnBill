@@ -1,7 +1,8 @@
 import crypto from "node:crypto";
 import { cookies } from "next/headers";
 import type { UserProfile } from "@harnbill/core";
-import { findUserById } from "./store";
+import { findUserById, upsertExternalUser } from "./store";
+import { fetchSupabaseUserProfile, isUuid } from "./supabase-profile";
 
 export const SESSION_COOKIE_NAME = "harnbill_session";
 const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 30; // 30 days
@@ -74,7 +75,17 @@ export async function getCurrentUser(): Promise<UserProfile | null> {
     ) as { uid?: string };
     if (!parsed.uid) return null;
 
-    return findUserById(parsed.uid);
+    const local = findUserById(parsed.uid);
+    if (local) return local;
+
+    if (isUuid(parsed.uid)) {
+      const remote = await fetchSupabaseUserProfile(parsed.uid);
+      if (remote) {
+        return upsertExternalUser(remote.profile, remote.pinHash);
+      }
+    }
+
+    return null;
   } catch {
     return null;
   }

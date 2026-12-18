@@ -806,6 +806,58 @@ export function findOrCreateOAuthUser(
   return toPublicProfile(found);
 }
 
+export function upsertExternalUser(
+  profile: UserProfile,
+  pinHash?: string | null,
+): UserProfile {
+  const state = getDemoState();
+  const existing = state.users.find((u) => u.id === profile.id);
+
+  if (existing) {
+    existing.email = profile.email || existing.email;
+    existing.displayName = profile.displayName || existing.displayName;
+    existing.phone = profile.phone;
+    existing.avatarColor = profile.avatarColor || existing.avatarColor;
+    existing.avatarUrl = profile.avatarUrl;
+    existing.authProvider = profile.authProvider;
+    existing.friendCode = profile.friendCode || existing.friendCode;
+    existing.preferredLocale = normalizeLocale(profile.preferredLocale);
+    existing.defaultPayerBankCode =
+      profile.defaultPayerBankCode || existing.defaultPayerBankCode;
+    existing.biometricEnabled = profile.biometricEnabled;
+    if (pinHash !== undefined) {
+      existing.pinHash = pinHash ?? undefined;
+      existing.pinEnabled = Boolean(pinHash);
+    } else {
+      existing.pinEnabled = profile.pinEnabled;
+    }
+    return toPublicProfile(existing);
+  }
+
+  const created: DemoUserRecord = {
+    ...profile,
+    password: randomToken(8),
+    pinHash: pinHash ?? undefined,
+    pinEnabled: pinHash !== undefined ? Boolean(pinHash) : profile.pinEnabled,
+  };
+  state.users.push(created);
+
+  const hasChannel = state.channels.some((c) => c.ownerUserId === profile.id);
+  if (!hasChannel) {
+    state.channels.push({
+      id: `ch-${randomToken(4)}`,
+      ownerUserId: profile.id,
+      label: `พร้อมเพย์ ${created.displayName}`,
+      target: "0812345678",
+      payeeName: created.displayName,
+      bankCode: created.defaultPayerBankCode || "KBANK",
+      isDefault: true,
+    });
+  }
+
+  return toPublicProfile(created);
+}
+
 export function updateUserProfile(
   userId: string,
   patch: {

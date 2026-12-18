@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { setSessionCookie } from "@/lib/auth";
 import { findOrCreateOAuthUser } from "@/lib/store";
-import { getSupabaseAdmin } from "@/lib/supabase-server";
+import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase-server";
 
 type SocialProvider = "google" | "line" | "facebook";
 
@@ -88,26 +88,24 @@ export async function GET(
     }
   }
 
-  // Dual-Mode 2: Real Supabase OAuth for Google / Facebook if configured and ?demo!=1
-  const supabase = getSupabaseAdmin();
+  // Dual-Mode 2: Real Supabase OAuth for Google / Facebook when Supabase is configured
   const forceDemo = req.nextUrl.searchParams.get("demo") === "1";
   if (
-    supabase &&
+    isSupabaseConfigured() &&
+    process.env.DEMO_MODE !== "true" &&
     !forceDemo &&
-    (provider === "google" || provider === "facebook") &&
-    process.env.ENABLE_SUPABASE_OAUTH === "true"
+    (provider === "google" || provider === "facebook")
   ) {
-    const redirectTo = `${origin}/api/auth/oauth/${provider}?demo=1${
-      nextParam ? `&next=${encodeURIComponent(nextParam)}` : ""
+    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!.trim().replace(/\/+$/, "");
+    const callbackUrl = `${origin}/auth/callback${
+      nextParam ? `?next=${encodeURIComponent(nextParam)}` : ""
     }`;
-    const { data } = await supabase.auth.signInWithOAuth({
-      provider,
-      options: { redirectTo },
-    });
-    if (data?.url) {
-      return NextResponse.redirect(data.url);
-    }
+    const authorizeUrl = `${supabaseUrl}/auth/v1/authorize?provider=${provider}&redirect_to=${encodeURIComponent(
+      callbackUrl,
+    )}`;
+    return NextResponse.redirect(authorizeUrl);
   }
+  void getSupabaseAdmin;
 
   // Demo OAuth Mode: google -> user-nut, line -> user-mint, facebook -> user-boss
   const user = findOrCreateOAuthUser(provider);

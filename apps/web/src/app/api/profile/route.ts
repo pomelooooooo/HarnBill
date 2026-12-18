@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { ThaiBankCodeSchema, normalizeLocale } from "@harnbill/core";
 import { getCurrentUser } from "@/lib/auth";
 import { updateUserProfile } from "@/lib/store";
+import { isUuid, updateSupabaseProfile } from "@/lib/supabase-profile";
 
 export async function GET() {
   const user = await getCurrentUser();
@@ -45,6 +46,31 @@ export async function PATCH(req: NextRequest) {
 
     if (!updated) {
       return NextResponse.json({ error: "User not found" }, { status: 404 });
+    }
+
+    if (isUuid(currentUser.id)) {
+      const supabasePatch: Record<string, unknown> = {};
+      if (typeof body.displayName === "string" && body.displayName.trim()) {
+        supabasePatch.display_name = body.displayName.trim();
+      }
+      if (typeof body.phone === "string") {
+        supabasePatch.phone = body.phone.trim() || null;
+      }
+      if (typeof body.avatarColor === "string" && body.avatarColor.trim()) {
+        supabasePatch.avatar_color = body.avatarColor.trim();
+      }
+      if (bankParsed?.success) {
+        supabasePatch.default_payer_bank_code = bankParsed.data;
+      }
+      if (typeof body.preferredLocale === "string") {
+        supabasePatch.preferred_locale = normalizeLocale(body.preferredLocale);
+      }
+      if (typeof body.biometricEnabled === "boolean") {
+        supabasePatch.biometric_enabled = body.biometricEnabled;
+      }
+      if (Object.keys(supabasePatch).length > 0) {
+        await updateSupabaseProfile(currentUser.id, supabasePatch);
+      }
     }
 
     return NextResponse.json({ user: updated });
