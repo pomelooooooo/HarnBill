@@ -7,11 +7,13 @@ import {
   type BillItemInput,
   type BillParticipantInput,
   type FriendRecord,
+  type InviteBillShareOption,
   type InviteInfo,
   type RecurringOneTimeItemInput,
   type RecurringRuleItemInput,
   type RecurringServiceId,
   type ShareStatus,
+  type SplitMode,
   type ThaiBankCode,
   type UserProfile,
 } from "@harnbill/core";
@@ -29,6 +31,13 @@ import { getSupabaseAdmin } from "./supabase-server";
 
 function randomToken(bytes = 8): string {
   return crypto.randomBytes(bytes).toString("hex");
+}
+
+function matchesDisplayName(memberName: string, displayName: string): boolean {
+  const p = memberName.trim().toLowerCase();
+  const d = displayName.trim().toLowerCase();
+  if (!p || !d) return false;
+  return p === d || p.startsWith(`${d} `) || p.startsWith(`${d}(`);
 }
 
 function mapDbChannelType(target: string): string {
@@ -493,9 +502,19 @@ export async function sbCreateBill(
     );
   }
 
+  const inputUserIdByParticipantId = new Map<string, string>();
+  for (const p of input.participants) {
+    if (p.userId && isUuid(p.userId)) {
+      inputUserIdByParticipantId.set(p.id, p.userId);
+    }
+  }
+
   const sharesPayload = splitResult.shares.map((s) => {
     const cleanName = s.name.trim().toLowerCase();
-    const matchedUserId = friendByName.get(cleanName) ?? null;
+    const matchedUserId =
+      inputUserIdByParticipantId.get(s.participantId) ??
+      friendByName.get(cleanName) ??
+      null;
     return {
       bill_id: billId,
       user_id: matchedUserId,
@@ -701,10 +720,212 @@ export async function sbSetSharePaidStatus(
   return sbGetBillById(billId);
 }
 
+export async function sbClaimShareForUser(
+  billId: string,
+  shareId: string,
+  actorUserId: string,
+): Promise<{ ok: boolean; status: number; bill?: BillRecord; error?: string }> {
+  const sb = getSupabaseAdmin();
+  if (!sb || !isUuid(billId) || !isUuid(shareId) || !isUuid(actorUserId)) {
+    return { ok: false, status: 404, error: "ไม่พบบิลหรือรายการที่เลือก" };
+  }
+
+  const { data: billRow } = await sb
+    .from("bills")
+    .select("id, owner_id")
+    .eq("id", billId)
+    .maybeSingle();
+
+  if (!billRow) {
+    return { ok: false, status: 404, error: "ไม่พบบิลนี้" };
+  }
+
+  if (String(billRow.owner_id) === actorUserId) {
+    const bill = await sbGetBillById(billId);
+    return bill
+      ? { ok: true, status: 200, bill }
+      : { ok: false, status: 404, error: "ไม่พบบิลนี้" };
+  }
+
+  const { data: shares } = await sb
+    .from("bill_shares")
+    .select("id, user_id")
+    .eq("bill_id", billId);
+
+  const shareList = shares ?? [];
+  const target = shareList.find((s) => String(s.id) === shareId);
+  if (!target) {
+    return { ok: false, status: 404, error: "ไม่พบรายชื่อนี้ในบิล" };
+  }
+
+  const alreadyMine = shareList.find(
+    (s) => s.user_id && String(s.user_id) === actorUserId,
+  );
+  if (alreadyMine && String(alreadyMine.id) !== shareId) {
+    return {
+      ok: false,
+      status: 400,
+      error: "บัญชีของคุณผูกกับรายชื่ออื่นในบิลนี้แล้ว",
+    };
+  }
+
+  if (target.user_id && String(target.user_id) !== actorUserId) {
+    return {
+      ok: false,
+      status: 409,
+      error: "ชื่อนี้ถูกผูกกับบัญชีอื่นไปแล้ว",
+    };
+  }
+
+  if (!target.user_id) {
+    const { error } = await sb
+      .from("bill_shares")
+      .update({ user_id: actorUserId })
+      .eq("id", shareId);
+    if (error) {
+      return { ok: false, status: 500, error: error.message };
+    }
+  }
+
+  const bill = await sbGetBillById(billId);
+  return bill
+    ? { ok: true, status: 200, bill }
+    : { ok: false, status: 404, error: "ไม่พบบิลนี้" };
+}
+
+export async function sbClaimShareItems(
+  billId: string,
+  participantId: string,
+  itemIds: string[],
+): Promise<BillRecord | null> {
+  const sb = getSupabaseAdmin();
+  if (!sb || !isUuid(billId) || !isUuid(participantId)) return null;
+
+  const { data: billRow } = await sb
+    .from("bills")
+    .select("*")
+    .eq("id", billId)
+    .maybeSingle();
+
+  if (!billRow || String(billRow.split_mode) !== "ITEMIZED") return null;
+
+  const [{ data: shareRows }, { data: itemRows }] = await Promise.all([
+    sb
+      .from("bill_shares")
+      .select("*")
+      .eq("bill_id", billId)
+      .order("created_at", { ascending: true }),
+    sb
+      .from("bill_items")
+      .select("*")
+      .eq("bill_id", billId)
+      .order("sort_order", { ascending: true }),
+  ]);
+
+  const shares = shareRows ?? [];
+  const items = itemRows ?? [];
+  if (shares.length === 0 || items.length === 0) return null;
+
+  const itemIdsAll = items.map((i) => String(i.id));
+  const { data: assignRows } = await sb
+    .from("bill_item_assignments")
+    .select("*")
+    .in("bill_item_id", itemIdsAll);
+
+  const assignMap = new Map<string, string[]>();
+  for (const item of items) {
+    assignMap.set(String(item.id), []);
+  }
+  for (const row of assignRows ?? []) {
+    const iid = String(row.bill_item_id);
+    const sid = String(row.bill_share_id);
+    const list = assignMap.get(iid) ?? [];
+    if (!list.includes(sid)) list.push(sid);
+    assignMap.set(iid, list);
+  }
+
+  const selectedSet = new Set(itemIds);
+  for (const item of items) {
+    const iid = String(item.id);
+    const current = assignMap.get(iid) ?? [];
+    const hasParticipant = current.includes(participantId);
+    const shouldHave = selectedSet.has(iid);
+
+    if (shouldHave && !hasParticipant) {
+      await sb.from("bill_item_assignments").insert({
+        bill_item_id: iid,
+        bill_share_id: participantId,
+        weight: 1,
+      });
+      assignMap.set(iid, [...current, participantId]);
+    } else if (!shouldHave && hasParticipant && current.length > 1) {
+      await sb
+        .from("bill_item_assignments")
+        .delete()
+        .eq("bill_item_id", iid)
+        .eq("bill_share_id", participantId);
+      assignMap.set(
+        iid,
+        current.filter((sid) => sid !== participantId),
+      );
+    }
+  }
+
+  const participants: BillParticipantInput[] = shares.map((s) => ({
+    id: String(s.id),
+    name: String(s.member_name ?? "เพื่อน"),
+  }));
+  const engineItems: BillItemInput[] = items.map((item) => {
+    const iid = String(item.id);
+    const assignees = assignMap.get(iid) ?? [];
+    return {
+      id: iid,
+      name: String(item.name ?? "รายการ"),
+      priceSatang: Number(item.unit_price_satang ?? 0),
+      quantity: Number(item.quantity ?? 1),
+      assigneeIds:
+        assignees.length > 0 ? assignees : participants.map((p) => p.id),
+    };
+  });
+
+  const recalculated = calculateSplit({
+    mode: "ITEMIZED",
+    participants,
+    items: engineItems,
+    discountSatang: Number(billRow.discount_satang ?? 0),
+    serviceChargePercent: Number(billRow.service_charge_bps ?? 0) / 100,
+    vatPercent: Number(billRow.vat_bps ?? 0) / 100,
+  });
+
+  await sb
+    .from("bills")
+    .update({
+      subtotal_satang: recalculated.subtotalSatang,
+      grand_total_satang: recalculated.grandTotalSatang,
+    })
+    .eq("id", billId);
+
+  for (const s of shares) {
+    const sid = String(s.id);
+    const next = recalculated.shares.find((res) => res.participantId === sid);
+    if (!next) continue;
+    const sharePatch: Record<string, unknown> = {
+      amount_satang: next.totalSatang,
+    };
+    if (s.status === "PAID") {
+      sharePatch.paid_satang = next.totalSatang;
+    }
+    await sb.from("bill_shares").update(sharePatch).eq("id", sid);
+  }
+
+  return sbGetBillById(billId);
+}
+
 export async function sbVerifySlipForShare(params: {
   billShareId: string;
   qrPayload?: string;
   amountSatang?: number;
+  actorUserId?: string;
 }): Promise<{
   verification: SlipVerificationRecord;
   bill: BillRecord | null;
@@ -724,6 +945,32 @@ export async function sbVerifySlipForShare(params: {
   const billId = String(shareRow.bill_id);
   const now = new Date().toISOString();
   const rawQr = params.qrPayload?.trim() ?? "";
+
+  let linkedUserId: string | null = null;
+  if (params.actorUserId && isUuid(params.actorUserId)) {
+    linkedUserId = params.actorUserId;
+    if (!shareRow.user_id) {
+      const [{ data: billOwnerRow }, { data: siblingShares }] =
+        await Promise.all([
+          sb.from("bills").select("owner_id").eq("id", billId).maybeSingle(),
+          sb.from("bill_shares").select("id, user_id").eq("bill_id", billId),
+        ]);
+      const isOwner =
+        billOwnerRow && String(billOwnerRow.owner_id) === params.actorUserId;
+      const alreadyOnOtherShare = (siblingShares ?? []).some(
+        (s) =>
+          s.user_id &&
+          String(s.user_id) === params.actorUserId &&
+          String(s.id) !== params.billShareId,
+      );
+      if (!isOwner && !alreadyOnOtherShare) {
+        await sb
+          .from("bill_shares")
+          .update({ user_id: params.actorUserId })
+          .eq("id", params.billShareId);
+      }
+    }
+  }
 
   if (rawQr.length > 0) {
     const parsed = parseBotSlipQr(rawQr);
@@ -759,6 +1006,7 @@ export async function sbVerifySlipForShare(params: {
         .insert({
           bill_id: billId,
           bill_share_id: params.billShareId,
+          uploaded_by_user_id: linkedUserId,
           raw_qr_payload: rawQr,
           trans_ref: parsed.transRef,
           trans_ref_unique: parsed.transRef,
@@ -832,6 +1080,7 @@ export async function sbVerifySlipForShare(params: {
     .insert({
       bill_id: billId,
       bill_share_id: params.billShareId,
+      uploaded_by_user_id: linkedUserId,
       tier: "MANUAL",
       verification_status: "PENDING",
     })
@@ -990,6 +1239,7 @@ export async function sbRemoveFriendship(
 export async function sbGetInviteInfo(
   code: string,
   billId?: string | null,
+  viewerUserId?: string | null,
 ): Promise<InviteInfo | null> {
   const sb = getSupabaseAdmin();
   if (!sb) return null;
@@ -1004,15 +1254,38 @@ export async function sbGetInviteInfo(
 
   let billTitle: string | undefined;
   let billShareToken: string | undefined;
+  let billMode: SplitMode | undefined;
+  let billTotalSatang: number | undefined;
+  let billShares: InviteBillShareOption[] | undefined;
+
   if (billId && isUuid(billId)) {
     const { data: bill } = await sb
       .from("bills")
-      .select("id, title")
+      .select("id, title, split_mode, grand_total_satang")
       .eq("id", billId)
       .maybeSingle();
     if (bill) {
       billTitle = String(bill.title);
       billShareToken = String(bill.id);
+      billMode = (bill.split_mode as SplitMode) || "EQUAL";
+      billTotalSatang = Number(bill.grand_total_satang ?? 0);
+
+      const { data: shareRows } = await sb
+        .from("bill_shares")
+        .select("id, member_name, amount_satang, status, user_id")
+        .eq("bill_id", billId)
+        .order("created_at", { ascending: true });
+
+      billShares = (shareRows ?? []).map((s) => ({
+        id: String(s.id),
+        participantName: String(s.member_name ?? "เพื่อน"),
+        amountSatang: Number(s.amount_satang ?? 0),
+        status: mapDbShareStatusToTs(String(s.status ?? "UNPAID")),
+        claimed: Boolean(s.user_id),
+        isClaimedByMe: Boolean(
+          viewerUserId && s.user_id && String(s.user_id) === viewerUserId,
+        ),
+      }));
     }
   }
 
@@ -1030,6 +1303,9 @@ export async function sbGetInviteInfo(
     billId: billId ?? undefined,
     billTitle,
     billShareToken,
+    billMode,
+    billTotalSatang,
+    billShares,
   };
 }
 
@@ -1037,9 +1313,10 @@ export async function sbAcceptInvite(
   actorUserId: string,
   code: string,
   billId?: string | null,
+  options?: { shareId?: string | null; joinAsNew?: boolean },
 ): Promise<{ friend: FriendRecord; billToken?: string; redirectTo: string }> {
   const sb = getSupabaseAdmin()!;
-  const info = await sbGetInviteInfo(code, billId);
+  const info = await sbGetInviteInfo(code, billId, actorUserId);
   if (!info) {
     throw new Error("ไม่พบคำเชิญหรือรหัสเพื่อนไม่ถูกต้อง");
   }
@@ -1060,18 +1337,257 @@ export async function sbAcceptInvite(
   }
 
   if (billId && isUuid(billId)) {
-    const { data: shares } = await sb
+    const { data: billRow } = await sb
+      .from("bills")
+      .select("*")
+      .eq("id", billId)
+      .maybeSingle();
+
+    if (!billRow) {
+      return { friend: friendRecord, redirectTo: "/" };
+    }
+
+    // Owner scanning their own QR should never modify shares
+    if (String(billRow.owner_id) === actorUserId) {
+      return {
+        friend: friendRecord,
+        billToken: billId,
+        redirectTo: `/p/${billId}`,
+      };
+    }
+
+    const [{ data: actorProf }, { data: shareRows }] = await Promise.all([
+      sb
+        .from("profiles")
+        .select("display_name")
+        .eq("id", actorUserId)
+        .maybeSingle(),
+      sb
+        .from("bill_shares")
+        .select("*")
+        .eq("bill_id", billId)
+        .order("created_at", { ascending: true }),
+    ]);
+
+    const shares = (shareRows ?? []) as Record<string, unknown>[];
+    const actorName =
+      String(actorProf?.display_name ?? "").trim() || "เพื่อนใหม่";
+
+    // Case 1: Already linked
+    const existingMine = shares.find(
+      (s) => s.user_id && String(s.user_id) === actorUserId,
+    );
+    if (existingMine) {
+      const token = existingMine.guest_token_hash
+        ? String(existingMine.guest_token_hash)
+        : billId;
+      return {
+        friend: friendRecord,
+        billToken: token,
+        redirectTo: `/p/${token}`,
+      };
+    }
+
+    // Case 2: Explicit shareId selected (and not joinAsNew)
+    const requestedShareId = options?.shareId?.trim() || null;
+    if (requestedShareId && !options?.joinAsNew) {
+      const targetShare = shares.find((s) => String(s.id) === requestedShareId);
+      if (!targetShare) {
+        throw new Error("ไม่พบรายชื่อที่เลือกในบิลนี้");
+      }
+      if (targetShare.user_id && String(targetShare.user_id) !== actorUserId) {
+        throw new Error(
+          "ชื่อนี้ถูกผูกกับบัญชีอื่นไปแล้ว กรุณาเลือกชื่ออื่นหรือเข้าร่วมเป็นสมาชิกใหม่",
+        );
+      }
+      await sb
+        .from("bill_shares")
+        .update({ user_id: actorUserId })
+        .eq("id", requestedShareId);
+      const token = targetShare.guest_token_hash
+        ? String(targetShare.guest_token_hash)
+        : billId;
+      return {
+        friend: friendRecord,
+        billToken: token,
+        redirectTo: `/p/${token}`,
+      };
+    }
+
+    // Case 3: Auto-claim when no shareId and not joinAsNew
+    if (!options?.joinAsNew) {
+      const unclaimed = shares.filter((s) => !s.user_id);
+      const chosen =
+        unclaimed.find((s) =>
+          matchesDisplayName(String(s.member_name ?? ""), actorName),
+        ) ?? (unclaimed.length === 1 ? unclaimed[0] : undefined);
+
+      if (chosen) {
+        await sb
+          .from("bill_shares")
+          .update({ user_id: actorUserId })
+          .eq("id", String(chosen.id));
+        const token = chosen.guest_token_hash
+          ? String(chosen.guest_token_hash)
+          : billId;
+        return {
+          friend: friendRecord,
+          billToken: token,
+          redirectTo: `/p/${token}`,
+        };
+      }
+    }
+
+    // Case 4: Join as new participant and recalculate splits
+    const newToken = randomToken(8);
+    const { data: insertedShare, error: insertErr } = await sb
       .from("bill_shares")
-      .select("id, user_id, guest_token_hash")
-      .eq("bill_id", billId);
-    const matched = shares?.find((s) => s.user_id === actorUserId);
-    const token = matched?.guest_token_hash
-      ? String(matched.guest_token_hash)
-      : billId;
+      .insert({
+        bill_id: billId,
+        user_id: actorUserId,
+        member_name: actorName,
+        amount_satang: 0,
+        paid_satang: 0,
+        status: "UNPAID",
+        guest_token_hash: newToken,
+      })
+      .select("*")
+      .single();
+
+    if (insertErr || !insertedShare) {
+      throw new Error(insertErr?.message ?? "ไม่สามารถเข้าร่วมบิลนี้ได้");
+    }
+
+    const prevShareIds = shares.map((s) => String(s.id));
+    const newShareId = String(insertedShare.id);
+    const allShares = [...shares, insertedShare as Record<string, unknown>];
+    const splitMode = (billRow.split_mode as SplitMode) || "EQUAL";
+
+    if (splitMode === "EQUAL") {
+      const recalculated = calculateSplit({
+        mode: "EQUAL",
+        participants: allShares.map((s) => ({
+          id: String(s.id),
+          name: String(s.member_name ?? "เพื่อน"),
+        })),
+        totalSatang: Number(billRow.grand_total_satang ?? 0),
+      });
+
+      for (const s of allShares) {
+        const sid = String(s.id);
+        const next = recalculated.shares.find(
+          (res) => res.participantId === sid,
+        );
+        if (!next) continue;
+        const sharePatch: Record<string, unknown> = {
+          amount_satang: next.totalSatang,
+        };
+        if (s.status === "PAID") {
+          sharePatch.paid_satang = next.totalSatang;
+        }
+        await sb.from("bill_shares").update(sharePatch).eq("id", sid);
+      }
+      await syncSbBillSettledStatus(billId);
+    } else if (splitMode === "ITEMIZED") {
+      const { data: itemRows } = await sb
+        .from("bill_items")
+        .select("*")
+        .eq("bill_id", billId)
+        .order("sort_order", { ascending: true });
+      const items = itemRows ?? [];
+      if (items.length > 0) {
+        const itemIds = items.map((i) => String(i.id));
+        const { data: assignRows } = await sb
+          .from("bill_item_assignments")
+          .select("*")
+          .in("bill_item_id", itemIds);
+
+        const assignMap = new Map<string, string[]>();
+        for (const item of items) {
+          assignMap.set(String(item.id), []);
+        }
+        for (const row of assignRows ?? []) {
+          const iid = String(row.bill_item_id);
+          const sid = String(row.bill_share_id);
+          const list = assignMap.get(iid) ?? [];
+          if (!list.includes(sid)) list.push(sid);
+          assignMap.set(iid, list);
+        }
+
+        // Auto-assign the new member to shared items previously assigned to everyone
+        for (const item of items) {
+          const iid = String(item.id);
+          const current = assignMap.get(iid) ?? [];
+          const assignedToAllPrev =
+            prevShareIds.length > 0 &&
+            prevShareIds.every((pid) => current.includes(pid));
+          if (assignedToAllPrev) {
+            await sb.from("bill_item_assignments").insert({
+              bill_item_id: iid,
+              bill_share_id: newShareId,
+              weight: 1,
+            });
+            assignMap.set(iid, [...current, newShareId]);
+          }
+        }
+
+        const recalculated = calculateSplit({
+          mode: "ITEMIZED",
+          participants: allShares.map((s) => ({
+            id: String(s.id),
+            name: String(s.member_name ?? "เพื่อน"),
+          })),
+          items: items.map((item) => {
+            const iid = String(item.id);
+            const assignees = assignMap.get(iid) ?? [];
+            return {
+              id: iid,
+              name: String(item.name ?? "รายการ"),
+              priceSatang: Number(item.unit_price_satang ?? 0),
+              quantity: Number(item.quantity ?? 1),
+              assigneeIds:
+                assignees.length > 0
+                  ? assignees
+                  : allShares.map((s) => String(s.id)),
+            };
+          }),
+          discountSatang: Number(billRow.discount_satang ?? 0),
+          serviceChargePercent: Number(billRow.service_charge_bps ?? 0) / 100,
+          vatPercent: Number(billRow.vat_bps ?? 0) / 100,
+        });
+
+        await sb
+          .from("bills")
+          .update({
+            subtotal_satang: recalculated.subtotalSatang,
+            grand_total_satang: recalculated.grandTotalSatang,
+          })
+          .eq("id", billId);
+
+        for (const s of allShares) {
+          const sid = String(s.id);
+          const next = recalculated.shares.find(
+            (res) => res.participantId === sid,
+          );
+          if (!next) continue;
+          const sharePatch: Record<string, unknown> = {
+            amount_satang: next.totalSatang,
+          };
+          if (s.status === "PAID") {
+            sharePatch.paid_satang = next.totalSatang;
+          }
+          await sb.from("bill_shares").update(sharePatch).eq("id", sid);
+        }
+      }
+      await syncSbBillSettledStatus(billId);
+    } else {
+      await syncSbBillSettledStatus(billId);
+    }
+
     return {
       friend: friendRecord,
-      billToken: token,
-      redirectTo: `/p/${token}`,
+      billToken: newToken,
+      redirectTo: `/p/${newToken}`,
     };
   }
 

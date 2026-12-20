@@ -5,7 +5,11 @@ import { createPortal } from "react-dom";
 import QRCode from "qrcode";
 import jsQR from "jsqr";
 import { Copy, Upload, UserPlus, X } from "lucide-react";
-import type { FriendRecord, UserProfile } from "@harnbill/core";
+import {
+  parseHarnBillQrTarget,
+  type FriendRecord,
+  type UserProfile,
+} from "@harnbill/core";
 import { useI18n } from "@/components/I18nProvider";
 import { getAvatarInitial } from "@/components/TinoPrimitives";
 
@@ -19,15 +23,19 @@ export interface FriendQrModalProps {
   onToast?: (msg: string, tone?: "success" | "danger") => void;
 }
 
-function extractFriendCode(raw: string): string | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  const codeMatch = trimmed.toUpperCase().match(/HB-[A-Z0-9]{4,12}/);
-  if (codeMatch) return codeMatch[0];
-  const invitePathMatch = trimmed.match(/\/invite\/([A-Za-z0-9-]+)/i);
-  if (invitePathMatch?.[1]) return invitePathMatch[1].toUpperCase();
-  if (/^[A-Za-z0-9-]{4,16}$/.test(trimmed)) return trimmed.toUpperCase();
-  return null;
+function tryDecodeAtMaxDim(img: HTMLImageElement, maxDim: number): string | null {
+  const canvas = document.createElement("canvas");
+  const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+  canvas.width = Math.max(1, Math.round(img.width * scale));
+  canvas.height = Math.max(1, Math.round(img.height * scale));
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const result = jsQR(imageData.data, imageData.width, imageData.height, {
+    inversionAttempts: "attemptBoth",
+  });
+  return result?.data ?? null;
 }
 
 function decodeQrFromImage(file: File): Promise<string | null> {
@@ -36,22 +44,12 @@ function decodeQrFromImage(file: File): Promise<string | null> {
     reader.onload = () => {
       const img = new Image();
       img.onload = () => {
-        const canvas = document.createElement("canvas");
-        const maxDim = 1200;
-        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-        canvas.width = Math.round(img.width * scale);
-        canvas.height = Math.round(img.height * scale);
-        const ctx = canvas.getContext("2d");
-        if (!ctx) {
-          resolve(null);
+        const hi = tryDecodeAtMaxDim(img, 1200);
+        if (hi) {
+          resolve(hi);
           return;
         }
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-        const result = jsQR(imageData.data, imageData.width, imageData.height, {
-          inversionAttempts: "attemptBoth",
-        });
-        resolve(result?.data ?? null);
+        resolve(tryDecodeAtMaxDim(img, 600));
       };
       img.onerror = () => resolve(null);
       img.src = typeof reader.result === "string" ? reader.result : "";
@@ -70,7 +68,7 @@ export function FriendQrModal({
   onFriendAdded,
   onToast,
 }: FriendQrModalProps) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const [mounted, setMounted] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState<string>("");
   const [manualInput, setManualInput] = useState("");
@@ -125,12 +123,26 @@ export function FriendQrModal({
     }
   };
 
-  const addFriendByCode = async (rawValue: string) => {
-    const code = extractFriendCode(rawValue);
-    if (!code) {
+  const handleQrSubmit = async (rawValue: string) => {
+    const target = parseHarnBillQrTarget(rawValue);
+    if (!target) {
       setErrorText(t("fqr.qrDecodeFail"));
       return;
     }
+
+    if (target.kind === "pay") {
+      onClose();
+      window.location.href = `/p/${encodeURIComponent(target.token)}`;
+      return;
+    }
+
+    if (target.kind === "invite" && target.billId) {
+      onClose();
+      window.location.href = `/invite/${encodeURIComponent(target.code)}?bill=${encodeURIComponent(target.billId)}`;
+      return;
+    }
+
+    const code = target.code;
     setLoading(true);
     setErrorText(null);
     try {
@@ -169,8 +181,20 @@ export function FriendQrModal({
       setErrorText(t("fqr.qrDecodeFail"));
       return;
     }
-    await addFriendByCode(decoded);
+    setLoading(false);
+    await handleQrSubmit(decoded);
   };
+
+  const modalHeading = billId
+    ? locale === "en"
+      ? "Bill Invite QR"
+      : "QR เชิญเพื่อนเข้าบิล"
+    : t("fqr.title");
+
+  const inputPlaceholder =
+    locale === "en"
+      ? "Friend code, /invite/...?bill=..., or /p/..."
+      : "รหัสเพื่อน, ลิงก์เชิญบิล หรือลิงก์จ่ายเงิน";
 
   return createPortal(
     <div
@@ -181,7 +205,7 @@ export function FriendQrModal({
       <div className="w-full max-w-[375px] rounded-[32px] bg-white p-5 text-center shadow-2xl">
         <div className="flex items-center justify-between">
           <span className="text-sm font-black text-[#141615]">
-            {t("fqr.title")}
+            {modalHeading}
           </span>
           <button
             type="button"
@@ -229,7 +253,11 @@ export function FriendQrModal({
           </div>
 
           <div className="mt-2.5 text-[11px] text-white/65">
-            {t("fqr.hint")}
+            {billId
+              ? locale === "en"
+                ? "Friends scan to join this bill and pick their share"
+                : "ให้เพื่อนสแกนเพื่อเข้าบิลนี้และเลือกชื่อของตัวเองทันที"
+              : t("fqr.hint")}
           </div>
         </div>
 
@@ -257,11 +285,11 @@ export function FriendQrModal({
           </label>
         </div>
 
-        {/* Manual Friend Code Input */}
+        {/* Manual Friend Code / Invite URL Input */}
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            void addFriendByCode(manualInput);
+            void handleQrSubmit(manualInput);
           }}
           className="mt-3 flex gap-2"
         >
@@ -269,7 +297,7 @@ export function FriendQrModal({
             type="text"
             value={manualInput}
             onChange={(e) => setManualInput(e.target.value)}
-            placeholder={t("fqr.codePh")}
+            placeholder={inputPlaceholder}
             className="flex-1 rounded-xl border border-[#E2E5E2] bg-[#F6F7F6] px-3 py-2 text-xs font-bold text-[#141615] focus:border-[#2EA63A] focus:outline-none"
           />
           <button

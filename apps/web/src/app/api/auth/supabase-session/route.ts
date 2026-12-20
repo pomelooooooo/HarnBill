@@ -1,15 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { setSessionCookie } from "@/lib/auth";
+import {
+  consumeOAuthNextCookie,
+  sanitizeNextPath,
+  setSessionCookie,
+} from "@/lib/auth";
 import { upsertExternalUser } from "@/lib/store";
 import { upsertSupabaseProfileFromAuthUser } from "@/lib/supabase-profile";
 import { getSupabaseAdmin } from "@/lib/supabase-server";
-
-function sanitizeNextPath(raw?: string | null): string | null {
-  if (!raw) return null;
-  const trimmed = raw.trim();
-  if (!trimmed.startsWith("/") || trimmed.startsWith("//")) return null;
-  return trimmed;
-}
 
 export async function POST(req: NextRequest) {
   try {
@@ -56,7 +53,8 @@ export async function POST(req: NextRequest) {
     const profile = upsertExternalUser(synced.profile, synced.pinHash);
     await setSessionCookie(profile.id);
 
-    const nextParam = sanitizeNextPath(body.next);
+    const cookieNext = await consumeOAuthNextCookie();
+    const nextParam = sanitizeNextPath(body.next) ?? cookieNext;
     const redirectTo =
       nextParam ?? (profile.pinEnabled ? "/" : "/?welcomePin=1");
 

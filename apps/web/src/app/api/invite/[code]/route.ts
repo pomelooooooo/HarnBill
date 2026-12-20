@@ -8,7 +8,8 @@ export async function GET(
 ) {
   const { code } = await context.params;
   const billId = req.nextUrl.searchParams.get("bill");
-  const invite = await getInviteInfo(code, billId);
+  const currentUser = await getCurrentUser();
+  const invite = await getInviteInfo(code, billId, currentUser?.id);
 
   if (!invite) {
     return NextResponse.json(
@@ -32,16 +33,27 @@ export async function POST(
 
     const { code } = await context.params;
     let billId: string | null = null;
+    let shareId: string | null = null;
+    let joinAsNew = false;
     try {
       const body = await req.json();
       if (typeof body?.billId === "string" && body.billId.trim()) {
         billId = body.billId.trim();
       }
+      if (typeof body?.shareId === "string" && body.shareId.trim()) {
+        shareId = body.shareId.trim();
+      }
+      if (body?.joinAsNew === true) {
+        joinAsNew = true;
+      }
     } catch {
       // empty body is fine
     }
 
-    const result = await acceptInvite(currentUser.id, code, billId);
+    const result = await acceptInvite(currentUser.id, code, billId, {
+      shareId,
+      joinAsNew,
+    });
     return NextResponse.json({
       ok: true,
       friend: result.friend,

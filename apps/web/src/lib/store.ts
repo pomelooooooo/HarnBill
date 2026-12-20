@@ -10,6 +10,7 @@ import {
   type BillItemInput,
   type BillParticipantInput,
   type FriendRecord,
+  type InviteBillShareOption,
   type InviteInfo,
   type RecurringOneTimeItemInput,
   type RecurringRuleItemInput,
@@ -24,6 +25,8 @@ import { isUuid } from "./supabase-profile";
 import {
   sbAcceptInvite,
   sbAddFriendshipByCode,
+  sbClaimShareForUser,
+  sbClaimShareItems,
   sbCreateBill,
   sbCreateRecurringRule,
   sbDeleteBill,
@@ -1045,11 +1048,12 @@ export async function removeFriendship(
 export async function getInviteInfo(
   code: string,
   billId?: string | null,
+  viewerUserId?: string | null,
 ): Promise<InviteInfo | null> {
   const normCode = extractFriendCode(code);
   if (!normCode) return null;
   if (isSupabaseConfigured()) {
-    const sbInvite = await sbGetInviteInfo(normCode, billId);
+    const sbInvite = await sbGetInviteInfo(normCode, billId, viewerUserId);
     if (sbInvite) return sbInvite;
   }
   const state = getDemoState();
@@ -1060,6 +1064,16 @@ export async function getInviteInfo(
   if (!inviter) return null;
 
   const bill = billId ? state.bills.find((b) => b.id === billId) : undefined;
+  const billShares: InviteBillShareOption[] | undefined = bill
+    ? bill.shares.map((s) => ({
+        id: s.id,
+        participantName: s.participantName,
+        amountSatang: s.amountSatang,
+        status: s.status,
+        claimed: Boolean(s.userId),
+        isClaimedByMe: Boolean(viewerUserId && s.userId === viewerUserId),
+      }))
+    : undefined;
 
   return {
     code: inviter.friendCode,
@@ -1073,6 +1087,9 @@ export async function getInviteInfo(
     billId: bill?.id,
     billTitle: bill?.title,
     billShareToken: bill?.groupToken,
+    billMode: bill?.mode,
+    billTotalSatang: bill?.grandTotalSatang,
+    billShares,
   };
 }
 
@@ -1080,16 +1097,17 @@ export async function acceptInvite(
   actorUserId: string,
   code: string,
   billId?: string | null,
+  options?: { shareId?: string | null; joinAsNew?: boolean },
 ): Promise<{
   friend: FriendRecord;
   billToken?: string;
   redirectTo: string;
 }> {
   if (isSupabaseConfigured() && isUuid(actorUserId)) {
-    return sbAcceptInvite(actorUserId, code, billId);
+    return sbAcceptInvite(actorUserId, code, billId, options);
   }
   const state = getDemoState();
-  const info = await getInviteInfo(code, billId);
+  const info = await getInviteInfo(code, billId, actorUserId);
   if (!info) {
     throw new Error("ไม่พบคำเชิญหรือรหัสเพื่อนไม่ถูกต้อง");
   }
@@ -1113,22 +1131,150 @@ export async function acceptInvite(
   if (billId) {
     const bill = state.bills.find((b) => b.id === billId);
     const actor = state.users.find((u) => u.id === actorUserId);
-    if (bill) {
-      const matchedShare = actor
-        ? bill.shares.find(
-            (s) =>
-              s.userId === actor.id ||
-              matchesUserName(s.participantName, actor.displayName),
-          )
-        : undefined;
-      if (matchedShare && actor && !matchedShare.userId) {
-        matchedShare.userId = actor.id;
+    if (bill && actor) {
+      // Owner scanning their own QR should never modify shares
+      if (bill.ownerUserId === actorUserId) {
+        return {
+          friend: friendRecord,
+          billToken: bill.groupToken,
+          redirectTo: `/p/${bill.groupToken}`,
+        };
       }
-      const billToken = matchedShare?.shareToken ?? bill.groupToken;
+
+      // Case 1: Already linked
+      const existingMine = bill.shares.find((s) => s.userId === actor.id);
+      if (existingMine) {
+        return {
+          friend: friendRecord,
+          billToken: existingMine.shareToken,
+          redirectTo: `/p/${existingMine.shareToken}`,
+        };
+      }
+
+      // Case 2: Explicit shareId selected (and not joinAsNew)
+      const requestedShareId = options?.shareId?.trim() || null;
+      if (requestedShareId && !options?.joinAsNew) {
+        const targetShare = bill.shares.find((s) => s.id === requestedShareId);
+        if (!targetShare) {
+          throw new Error("ไม่พบรายชื่อที่เลือกในบิลนี้");
+        }
+        if (targetShare.userId && targetShare.userId !== actor.id) {
+          throw new Error(
+            "ชื่อนี้ถูกผูกกับบัญชีอื่นไปแล้ว กรุณาเลือกชื่ออื่นหรือเข้าร่วมเป็นสมาชิกใหม่",
+          );
+        }
+        targetShare.userId = actor.id;
+        bill.updatedAt = new Date().toISOString();
+        return {
+          friend: friendRecord,
+          billToken: targetShare.shareToken,
+          redirectTo: `/p/${targetShare.shareToken}`,
+        };
+      }
+
+      // Case 3: Auto-claim when no shareId and not joinAsNew
+      if (!options?.joinAsNew) {
+        const unclaimed = bill.shares.filter((s) => !s.userId);
+        const chosen =
+          unclaimed.find((s) =>
+            matchesUserName(s.participantName, actor.displayName),
+          ) ?? (unclaimed.length === 1 ? unclaimed[0] : undefined);
+        if (chosen) {
+          chosen.userId = actor.id;
+          bill.updatedAt = new Date().toISOString();
+          return {
+            friend: friendRecord,
+            billToken: chosen.shareToken,
+            redirectTo: `/p/${chosen.shareToken}`,
+          };
+        }
+      }
+
+      // Case 4: Join as new participant and recalculate splits
+      const prevParticipantIds = bill.shares.map((s) => s.participantId);
+      const newParticipantId = `p-${randomToken(3)}`;
+      const newShareToken = randomToken(6);
+      const newShare: BillShareRecord = {
+        id: `share-${bill.id}-${newParticipantId}`,
+        billId: bill.id,
+        participantId: newParticipantId,
+        participantName: actor.displayName,
+        userId: actor.id,
+        shareToken: newShareToken,
+        subtotalSatang: 0,
+        discountSatang: 0,
+        serviceChargeSatang: 0,
+        vatSatang: 0,
+        amountSatang: 0,
+        status: "UNPAID",
+      };
+      bill.shares.push(newShare);
+
+      if (bill.mode === "EQUAL") {
+        const recalculated = calculateSplit({
+          mode: "EQUAL",
+          participants: bill.shares.map((s) => ({
+            id: s.participantId,
+            name: s.participantName,
+          })),
+          totalSatang: bill.grandTotalSatang,
+        });
+        for (const share of bill.shares) {
+          const next = recalculated.shares.find(
+            (r) => r.participantId === share.participantId,
+          );
+          if (next) {
+            share.subtotalSatang = next.subtotalSatang;
+            share.amountSatang = next.totalSatang;
+          }
+        }
+      } else if (bill.mode === "ITEMIZED" && bill.items.length > 0) {
+        for (const item of bill.items) {
+          const assignedToAllPrev =
+            prevParticipantIds.length > 0 &&
+            prevParticipantIds.every((pid) => item.assigneeIds.includes(pid));
+          if (assignedToAllPrev) {
+            item.assigneeIds = [...item.assigneeIds, newParticipantId];
+          }
+        }
+        const recalculated = calculateSplit({
+          mode: "ITEMIZED",
+          participants: bill.shares.map((s) => ({
+            id: s.participantId,
+            name: s.participantName,
+          })),
+          items: bill.items.map((item) => ({
+            id: item.id,
+            name: item.name,
+            priceSatang: item.priceSatang,
+            quantity: item.quantity,
+            assigneeIds: item.assigneeIds,
+          })),
+          discountSatang: bill.discountSatang,
+          serviceChargePercent: bill.serviceChargePercent,
+          vatPercent: bill.vatPercent,
+        });
+        bill.subtotalSatang = recalculated.subtotalSatang;
+        bill.grandTotalSatang = recalculated.grandTotalSatang;
+        for (const share of bill.shares) {
+          const next = recalculated.shares.find(
+            (r) => r.participantId === share.participantId,
+          );
+          if (next) {
+            share.subtotalSatang = next.subtotalSatang;
+            share.discountSatang = next.discountSatang;
+            share.serviceChargeSatang = next.serviceChargeSatang;
+            share.vatSatang = next.vatSatang;
+            share.amountSatang = next.totalSatang;
+          }
+        }
+      }
+
+      syncBillSettledStatus(bill);
       return {
         friend: friendRecord,
-        billToken,
-        redirectTo: `/p/${billToken}`,
+        billToken: newShareToken,
+        redirectTo: `/p/${newShareToken}`,
       };
     }
   }
@@ -1416,20 +1562,23 @@ export async function createBill(input: CreateBillInput): Promise<BillRecord> {
       ...item,
       billId,
     })),
-    shares: splitResult.shares.map((s) => ({
-      id: `share-${billId}-${s.participantId}`,
-      billId,
-      participantId: s.participantId,
-      participantName: s.name,
-      userId: resolveParticipantUserId(state, s.name),
-      shareToken: randomToken(6),
-      subtotalSatang: s.subtotalSatang,
-      discountSatang: s.discountSatang,
-      serviceChargeSatang: s.serviceChargeSatang,
-      vatSatang: s.vatSatang,
-      amountSatang: s.totalSatang,
-      status: "UNPAID",
-    })),
+    shares: splitResult.shares.map((s) => {
+      const pInput = input.participants.find((p) => p.id === s.participantId);
+      return {
+        id: `share-${billId}-${s.participantId}`,
+        billId,
+        participantId: s.participantId,
+        participantName: s.name,
+        userId: pInput?.userId ?? resolveParticipantUserId(state, s.name),
+        shareToken: randomToken(6),
+        subtotalSatang: s.subtotalSatang,
+        discountSatang: s.discountSatang,
+        serviceChargeSatang: s.serviceChargeSatang,
+        vatSatang: s.vatSatang,
+        amountSatang: s.totalSatang,
+        status: "UNPAID",
+      };
+    }),
   };
 
   const supabase = getSupabaseAdmin();
@@ -1463,11 +1612,53 @@ function syncBillSettledStatus(bill: BillRecord): void {
   bill.updatedAt = new Date().toISOString();
 }
 
+export async function claimShareForUser(
+  billId: string,
+  shareId: string,
+  actorUserId: string,
+): Promise<{ ok: boolean; status: number; bill?: BillRecord; error?: string }> {
+  if (isSupabaseConfigured() && isUuid(billId)) {
+    return sbClaimShareForUser(billId, shareId, actorUserId);
+  }
+  const bill = await getBillById(billId);
+  if (!bill) {
+    return { ok: false, status: 404, error: "ไม่พบบิลนี้" };
+  }
+  if (bill.ownerUserId === actorUserId) {
+    return { ok: true, status: 200, bill };
+  }
+  const target = bill.shares.find((s) => s.id === shareId);
+  if (!target) {
+    return { ok: false, status: 404, error: "ไม่พบรายชื่อนี้ในบิล" };
+  }
+  const alreadyMine = bill.shares.find((s) => s.userId === actorUserId);
+  if (alreadyMine && alreadyMine.id !== shareId) {
+    return {
+      ok: false,
+      status: 400,
+      error: "บัญชีของคุณผูกกับรายชื่ออื่นในบิลนี้แล้ว",
+    };
+  }
+  if (target.userId && target.userId !== actorUserId) {
+    return {
+      ok: false,
+      status: 409,
+      error: "ชื่อนี้ถูกผูกกับบัญชีอื่นไปแล้ว",
+    };
+  }
+  target.userId = actorUserId;
+  bill.updatedAt = new Date().toISOString();
+  return { ok: true, status: 200, bill };
+}
+
 export async function claimShareItems(
   billId: string,
   participantId: string,
   itemIds: string[],
 ): Promise<BillRecord | null> {
+  if (isSupabaseConfigured() && isUuid(billId)) {
+    return sbClaimShareItems(billId, participantId, itemIds);
+  }
   const bill = await getBillById(billId);
   if (!bill || bill.mode !== "ITEMIZED") return null;
 
@@ -1568,6 +1759,7 @@ export async function verifySlipForShare(params: {
   qrPayload?: string;
   amountSatang?: number;
   slipImagePreview?: string;
+  actorUserId?: string;
 }): Promise<{
   verification: SlipVerificationRecord;
   bill: BillRecord | null;
@@ -1587,6 +1779,17 @@ export async function verifySlipForShare(params: {
       targetShare = found;
       break;
     }
+  }
+
+  if (
+    targetBill &&
+    targetShare &&
+    params.actorUserId &&
+    targetBill.ownerUserId !== params.actorUserId &&
+    !targetShare.userId &&
+    !targetBill.shares.some((s) => s.userId === params.actorUserId)
+  ) {
+    targetShare.userId = params.actorUserId;
   }
 
   const now = new Date().toISOString();

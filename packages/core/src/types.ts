@@ -26,6 +26,7 @@ export type ShareStatus = 'UNPAID' | 'PENDING_VERIFY' | 'PAID';
 export interface BillParticipantInput {
   id: string;
   name: string;
+  userId?: string;
   customAmountSatang?: number;
 }
 
@@ -259,6 +260,15 @@ export interface FriendRecord {
   addedAt: string;
 }
 
+export interface InviteBillShareOption {
+  id: string;
+  participantName: string;
+  amountSatang: number;
+  status: ShareStatus;
+  claimed: boolean;
+  isClaimedByMe?: boolean;
+}
+
 export interface InviteInfo {
   code: string;
   inviter: Pick<
@@ -268,4 +278,12 @@ export interface InviteInfo {
   billId?: string;
   billTitle?: string;
   billShareToken?: string;
+  billMode?: SplitMode;
+  billTotalSatang?: number;
+  billShares?: InviteBillShareOption[];
 }
+
+export type HarnBillQrTarget =
+  | { kind: 'invite'; code: string; billId: string | null }
+  | { kind: 'pay'; token: string }
+  | { kind: 'code'; code: string };

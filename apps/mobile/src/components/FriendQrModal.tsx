@@ -9,11 +9,16 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import QRCode from 'qrcode';
 import Svg, { Rect } from 'react-native-svg';
 import { Copy, Share2, UserPlus, X } from 'lucide-react-native';
-import type { FriendRecord, UserProfile } from '@harnbill/core';
+import {
+  parseHarnBillQrTarget,
+  type FriendRecord,
+  type UserProfile,
+} from '@harnbill/core';
 import { getWebBaseUrl } from '@/lib/api';
 import { useI18n } from '@/lib/i18n';
 import { TINO_COLORS } from '@/theme/tino';
@@ -33,6 +38,7 @@ export function FriendQrModal({
   onAddFriend,
   onClose,
 }: FriendQrModalProps) {
+  const router = useRouter();
   const { t } = useI18n();
   const [codeInput, setCodeInput] = useState('');
   const [copied, setCopied] = useState(false);
@@ -75,7 +81,28 @@ export function FriendQrModal({
   const handleSubmitCode = () => {
     const raw = codeInput.trim();
     if (!raw) return;
-    const added = onAddFriend(raw);
+    const parsed = parseHarnBillQrTarget(raw);
+    if (!parsed) {
+      Alert.alert(t('invite.notFound'));
+      return;
+    }
+
+    if (parsed.kind === 'pay') {
+      setCodeInput('');
+      onClose();
+      router.push(`/bill/${parsed.token}` as `/bill/${string}`);
+      return;
+    }
+
+    if (parsed.kind === 'invite' && parsed.billId) {
+      onAddFriend(parsed.code);
+      setCodeInput('');
+      onClose();
+      router.push(`/bill/${parsed.billId}` as `/bill/${string}`);
+      return;
+    }
+
+    const added = onAddFriend(parsed.code);
     if (added) {
       setCodeInput('');
       Alert.alert(

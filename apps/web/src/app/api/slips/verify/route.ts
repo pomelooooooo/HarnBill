@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
+import { getCurrentUser } from "@/lib/auth";
 import { verifySlipForShare } from "@/lib/store";
 
 export async function POST(req: NextRequest) {
   try {
+    const currentUser = await getCurrentUser();
     const body = await req.json();
     const billShareId =
       typeof body.billShareId === "string" ? body.billShareId.trim() : "";
@@ -28,6 +30,7 @@ export async function POST(req: NextRequest) {
       qrPayload,
       amountSatang,
       slipImagePreview,
+      actorUserId: currentUser?.id,
     });
 
     const statusCode =

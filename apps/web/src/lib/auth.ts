@@ -6,7 +6,39 @@ import { fetchSupabaseUserProfile, isUuid } from "./supabase-profile";
 import { isSupabaseConfigured } from "./supabase-server";
 
 export const SESSION_COOKIE_NAME = "harnbill_session";
+export const OAUTH_NEXT_COOKIE_NAME = "harnbill_oauth_next";
 const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 30; // 30 days
+const OAUTH_NEXT_MAX_AGE_SECONDS = 60 * 10; // 10 minutes
+
+export function sanitizeNextPath(raw?: string | null): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//")) return null;
+  return trimmed;
+}
+
+export async function setOAuthNextCookie(nextPath?: string | null): Promise<void> {
+  const cookieStore = await cookies();
+  const safe = sanitizeNextPath(nextPath);
+  if (safe) {
+    cookieStore.set(OAUTH_NEXT_COOKIE_NAME, safe, {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: process.env.NODE_ENV === "production",
+      path: "/",
+      maxAge: OAUTH_NEXT_MAX_AGE_SECONDS,
+    });
+  } else {
+    cookieStore.delete(OAUTH_NEXT_COOKIE_NAME);
+  }
+}
+
+export async function consumeOAuthNextCookie(): Promise<string | null> {
+  const cookieStore = await cookies();
+  const raw = cookieStore.get(OAUTH_NEXT_COOKIE_NAME)?.value;
+  cookieStore.delete(OAUTH_NEXT_COOKIE_NAME);
+  return sanitizeNextPath(raw);
+}
 
 function getSessionSecret(): string {
   return (

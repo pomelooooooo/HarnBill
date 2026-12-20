@@ -1,9 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, Check, Copy, Receipt, UserPlus } from "lucide-react";
-import type { InviteInfo, UserProfile } from "@harnbill/core";
+import {
+  formatThb,
+  type InviteInfo,
+  type UserProfile,
+} from "@harnbill/core";
 import { HarnBillLogo } from "@/components/BrandLogos";
 import { LocalePill, useI18n } from "@/components/I18nProvider";
 import { OutlineMascotLoader } from "@/components/LoadingScreen";
@@ -17,6 +21,13 @@ export interface InviteAcceptClientProps {
   currentUser?: UserProfile | null;
 }
 
+function matchesUserName(memberName: string, displayName: string): boolean {
+  const p = memberName.trim().toLowerCase();
+  const d = displayName.trim().toLowerCase();
+  if (!p || !d) return false;
+  return p === d || p.startsWith(`${d} `) || p.startsWith(`${d}(`);
+}
+
 export function InviteAcceptClient({
   invite: inviteProp,
   initialInvite,
@@ -24,7 +35,7 @@ export function InviteAcceptClient({
   billId: billIdProp,
   currentUser = null,
 }: InviteAcceptClientProps) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const [invite, setInvite] = useState<InviteInfo | null>(
     inviteProp ?? initialInvite ?? null,
   );
@@ -34,6 +45,8 @@ export function InviteAcceptClient({
   const [accepting, setAccepting] = useState(false);
   const [copied, setCopied] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [selectedShareId, setSelectedShareId] = useState<string | null>(null);
+  const [joinAsNew, setJoinAsNew] = useState(false);
 
   useEffect(() => {
     if (inviteProp !== undefined) {
@@ -68,22 +81,83 @@ export function InviteAcceptClient({
 
   const effectiveCode = invite?.code ?? codeProp ?? "";
   const effectiveBillId = invite?.billId ?? billIdProp ?? undefined;
+  const isBillInvite = Boolean(invite?.billTitle || effectiveBillId);
+
+  const alreadyClaimedShare = useMemo(
+    () => invite?.billShares?.find((s) => s.isClaimedByMe) ?? null,
+    [invite?.billShares],
+  );
+  const unclaimedShares = useMemo(
+    () => (invite?.billShares ?? []).filter((s) => !s.claimed),
+    [invite?.billShares],
+  );
+
+  useEffect(() => {
+    if (!invite || !currentUser || !invite.billShares) return;
+    if (currentUser.id === invite.inviter.id) return;
+
+    const mine = invite.billShares.find((s) => s.isClaimedByMe);
+    if (mine) {
+      setSelectedShareId(mine.id);
+      setJoinAsNew(false);
+      return;
+    }
+
+    const unclaimed = invite.billShares.filter((s) => !s.claimed);
+    const matchedByName = unclaimed.find((s) =>
+      matchesUserName(s.participantName, currentUser.displayName),
+    );
+    if (matchedByName) {
+      setSelectedShareId(matchedByName.id);
+      setJoinAsNew(false);
+    } else if (unclaimed.length === 1 && unclaimed[0]) {
+      setSelectedShareId(unclaimed[0].id);
+      setJoinAsNew(false);
+    } else if (unclaimed.length === 0) {
+      setSelectedShareId(null);
+      setJoinAsNew(true);
+    } else {
+      setSelectedShareId(null);
+      setJoinAsNew(false);
+    }
+  }, [invite, currentUser]);
 
   const returnPath = `/invite/${encodeURIComponent(effectiveCode)}${
     effectiveBillId ? `?bill=${encodeURIComponent(effectiveBillId)}` : ""
   }`;
+
+  const needsShareChoice =
+    Boolean(currentUser) &&
+    Boolean(invite) &&
+    currentUser?.id !== invite?.inviter.id &&
+    Boolean(invite?.billId) &&
+    Boolean(invite?.billShares) &&
+    !alreadyClaimedShare;
+
+  const submitDisabled =
+    accepting || (needsShareChoice && !selectedShareId && !joinAsNew);
 
   const handleAcceptInvite = async () => {
     if (!invite) return;
     setAccepting(true);
     setErrorMsg(null);
     try {
+      const payload: Record<string, unknown> = {
+        billId: effectiveBillId,
+      };
+      if (effectiveBillId && !alreadyClaimedShare) {
+        if (joinAsNew) {
+          payload.joinAsNew = true;
+        } else if (selectedShareId) {
+          payload.shareId = selectedShareId;
+        }
+      }
       const res = await fetch(
         `/api/invite/${encodeURIComponent(invite.code)}`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ billId: effectiveBillId }),
+          body: JSON.stringify(payload),
         },
       );
       const data = await res.json().catch(() => ({}));
@@ -198,13 +272,108 @@ export function InviteAcceptClient({
 
             {invite.billTitle && (
               <div className="mt-4 rounded-2xl border border-[#2EA63A]/30 bg-[#EAF9E6] p-3.5 text-left">
-                <div className="flex items-center gap-2 text-xs font-extrabold text-[#228B2E]">
-                  <Receipt size={15} />
-                  <span>{t("invite.billInviteTitle")}</span>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-extrabold text-[#228B2E]">
+                    <Receipt size={15} />
+                    <span>{t("invite.billInviteTitle")}</span>
+                  </div>
+                  {typeof invite.billTotalSatang === "number" && (
+                    <span className="tabular-nums text-xs font-black text-[#141615]">
+                      {formatThb(invite.billTotalSatang)}
+                    </span>
+                  )}
                 </div>
                 <div className="mt-1 text-sm font-black text-[#141615]">
                   {invite.billTitle}
                 </div>
+              </div>
+            )}
+
+            {alreadyClaimedShare && (
+              <div className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-[#EAF9E6] px-3 py-1.5 text-xs font-extrabold text-[#228B2E]">
+                <Check size={14} strokeWidth={3} />
+                <span>
+                  {locale === "en"
+                    ? `You're already in this bill (${alreadyClaimedShare.participantName})`
+                    : `คุณอยู่ในบิลนี้แล้ว (${alreadyClaimedShare.participantName})`}
+                </span>
+              </div>
+            )}
+
+            {needsShareChoice && (
+              <div className="mt-4 space-y-2 rounded-2xl border border-[#E5E8E5] bg-[#F6F7F6]/70 p-3.5 text-left">
+                <div className="text-xs font-extrabold text-[#141615]">
+                  {locale === "en"
+                    ? "Select your name in this bill (or join as a new member)"
+                    : "เลือกชื่อของคุณในบิลนี้ (หรือเข้าร่วมเป็นสมาชิกใหม่)"}
+                </div>
+                <div className="space-y-1.5">
+                  {unclaimedShares.map((s) => {
+                    const selected = !joinAsNew && selectedShareId === s.id;
+                    return (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => {
+                          setJoinAsNew(false);
+                          setSelectedShareId(s.id);
+                        }}
+                        className={`flex w-full items-center justify-between rounded-xl border px-3 py-2.5 text-xs transition ${
+                          selected
+                            ? "border-2 border-[#2EA63A] bg-[#EAF9E6]"
+                            : "border-[#E5E8E5] bg-white hover:bg-[#F6F7F6]"
+                        }`}
+                      >
+                        <span className="font-bold text-[#141615]">
+                          {s.participantName}
+                        </span>
+                        <span className="tabular-nums flex items-center gap-1.5 font-extrabold text-[#141615]">
+                          <span>{formatThb(s.amountSatang)}</span>
+                          {selected && (
+                            <Check
+                              size={14}
+                              strokeWidth={3}
+                              className="text-[#2EA63A]"
+                            />
+                          )}
+                        </span>
+                      </button>
+                    );
+                  })}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setJoinAsNew(true);
+                      setSelectedShareId(null);
+                    }}
+                    className={`flex w-full items-center justify-between rounded-xl border border-dashed px-3 py-2.5 text-xs font-extrabold transition ${
+                      joinAsNew
+                        ? "border-2 border-[#2EA63A] bg-[#EAF9E6] text-[#228B2E]"
+                        : "border-[#C5CCC5] bg-white text-[#4B524C] hover:border-[#2EA63A]"
+                    }`}
+                  >
+                    <span>
+                      {locale === "en"
+                        ? "+ Join as a new member in this bill"
+                        : "+ เข้าร่วมเป็นสมาชิกใหม่ในบิลนี้"}
+                    </span>
+                    {joinAsNew && (
+                      <Check
+                        size={14}
+                        strokeWidth={3}
+                        className="text-[#2EA63A]"
+                      />
+                    )}
+                  </button>
+                </div>
+                {!selectedShareId && !joinAsNew && (
+                  <p className="text-[11px] font-bold text-amber-700">
+                    {locale === "en"
+                      ? "Please pick your name or join as a new member to continue."
+                      : "กรุณาเลือกชื่อของคุณหรือกดเข้าร่วมเป็นสมาชิกใหม่เพื่อดำเนินการต่อ"}
+                  </p>
+                )}
               </div>
             )}
 
@@ -251,7 +420,7 @@ export function InviteAcceptClient({
               <div className="mt-5 space-y-2.5">
                 <button
                   type="button"
-                  disabled={accepting}
+                  disabled={submitDisabled}
                   onClick={() => void handleAcceptInvite()}
                   className="tino-green-btn inline-flex w-full items-center justify-center gap-2 rounded-full py-3.5 text-xs font-extrabold text-white transition active:scale-[0.98] disabled:opacity-60"
                 >
@@ -263,7 +432,7 @@ export function InviteAcceptClient({
                   <span>
                     {accepting
                       ? t("invite.accepting")
-                      : invite.billTitle || effectiveBillId
+                      : isBillInvite
                         ? t("invite.acceptBillCta")
                         : t("invite.acceptFriendCta")}
                   </span>

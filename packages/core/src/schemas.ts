@@ -34,6 +34,7 @@ export const PromptPayTargetSchema = z
 export const BillParticipantInputSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
+  userId: z.string().min(1).optional(),
   customAmountSatang: z.number().int().nonnegative().optional(),
 });
 

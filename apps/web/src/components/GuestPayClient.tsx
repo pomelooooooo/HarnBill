@@ -103,6 +103,9 @@ export function GuestPayClient({
   const [launchNotice, setLaunchNotice] = useState<string | null>(null);
   const [awaitingBankReturn, setAwaitingBankReturn] = useState(false);
   const [returnedPendingBanner, setReturnedPendingBanner] = useState(false);
+  const [claimingShare, setClaimingShare] = useState(false);
+  const [claimMessage, setClaimMessage] = useState<string | null>(null);
+  const [claimError, setClaimError] = useState<string | null>(null);
   const slipInputRef = useRef<HTMLInputElement | null>(null);
   const [celebrationState, setCelebrationState] = useState<{
     open: boolean;
@@ -425,6 +428,55 @@ export function GuestPayClient({
     }
   };
 
+  const canClaimActiveShare = Boolean(
+    currentUser &&
+      currentUser.id !== bill.ownerUserId &&
+      !bill.shares.some((s) => s.userId === currentUser.id) &&
+      activeShare &&
+      !activeShare.userId,
+  );
+
+  const handleClaimShare = async () => {
+    if (!activeShare || claimingShare) return;
+    setClaimingShare(true);
+    setClaimError(null);
+    setClaimMessage(null);
+    try {
+      const res = await fetch(`/api/bills/${encodeURIComponent(bill.id)}/shares`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "claim_share",
+          shareId: activeShare.id,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.bill) {
+        setBill(data.bill);
+        setClaimMessage(
+          locale === "en"
+            ? "Linked this bill to your account (it now appears on your Home screen)."
+            : "ผูกบิลนี้เข้าบัญชีของคุณแล้ว (จะแสดงในหน้าหลัก)",
+        );
+      } else {
+        setClaimError(
+          data.error ??
+            (locale === "en"
+              ? "Could not link this share to your account."
+              : "ไม่สามารถผูกชื่อนี้เข้าบัญชีได้"),
+        );
+      }
+    } catch {
+      setClaimError(
+        locale === "en"
+          ? "Could not link this share to your account."
+          : "ไม่สามารถผูกชื่อนี้เข้าบัญชีได้",
+      );
+    } finally {
+      setClaimingShare(false);
+    }
+  };
+
   const decodeQrFromImageFile = (file: File): Promise<string | null> => {
     return new Promise((resolve) => {
       const reader = new FileReader();
@@ -654,6 +706,51 @@ export function GuestPayClient({
                 : 'กด ⋮ / แชร์ → "เปิดในเบราว์เซอร์เริ่มต้น" เพื่อบันทึกรูป QR และเปิดแอปธนาคารได้ทันที'}
             </p>
           </div>
+        )}
+
+        {/* Claim Share Confirmation or Action Card for Logged-In Friends */}
+        {claimMessage && (
+          <div className="flex items-center gap-2 rounded-2xl border border-[#2EA63A]/40 bg-[#EAF9E6] p-3.5 text-xs font-extrabold text-[#228B2E]">
+            <Check size={15} strokeWidth={3} className="shrink-0" />
+            <span>{claimMessage}</span>
+          </div>
+        )}
+
+        {canClaimActiveShare && activeShare && (
+          <section className="rounded-[24px] border border-[#2EA63A]/40 bg-[#EAF9E6] p-4 shadow-xs">
+            <div className="text-xs font-extrabold text-[#141615]">
+              {locale === "en"
+                ? `Is "${activeShare.participantName}" your share in this bill?`
+                : `ชื่อ "${activeShare.participantName}" คือส่วนของคุณในบิลนี้ใช่ไหม?`}
+            </div>
+            <p className="mt-1 text-[11px] text-[#4B524C]">
+              {locale === "en"
+                ? "Link it to your account so this bill shows up on your Home screen."
+                : "กดผูกเข้าบัญชีเพื่อให้บิลนี้ไปแสดงบนหน้าหลักของคุณอัตโนมัติ"}
+            </p>
+            {claimError && (
+              <p className="mt-2 rounded-xl bg-rose-50 px-3 py-1.5 text-[11px] font-bold text-rose-600">
+                {claimError}
+              </p>
+            )}
+            <button
+              type="button"
+              disabled={claimingShare}
+              onClick={() => void handleClaimShare()}
+              className="tino-green-btn mt-3 inline-flex w-full items-center justify-center gap-2 rounded-xl py-2.5 text-xs font-extrabold text-white transition active:scale-[0.99] disabled:opacity-60"
+            >
+              <Check size={14} strokeWidth={3} />
+              <span>
+                {claimingShare
+                  ? locale === "en"
+                    ? "Linking..."
+                    : "กำลังผูกบิล..."
+                  : locale === "en"
+                    ? "Link this share to my account"
+                    : "ผูกบิลนี้เข้าบัญชีของฉัน"}
+              </span>
+            </button>
+          </section>
         )}
 
         {/* Collapsible Itemized / Bundle Breakdown */}

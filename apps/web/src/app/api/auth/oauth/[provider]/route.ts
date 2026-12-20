@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { setSessionCookie } from "@/lib/auth";
+import {
+  consumeOAuthNextCookie,
+  sanitizeNextPath,
+  setOAuthNextCookie,
+  setSessionCookie,
+} from "@/lib/auth";
 import { findOrCreateOAuthUser } from "@/lib/store";
 import { isSupabaseConfigured } from "@/lib/supabase-server";
 
@@ -7,13 +12,6 @@ type SocialProvider = "google" | "line" | "facebook";
 
 function isSocialProvider(value: string): value is SocialProvider {
   return value === "google" || value === "line" || value === "facebook";
-}
-
-function sanitizeNextPath(raw?: string | null): string | null {
-  if (!raw) return null;
-  const trimmed = raw.trim();
-  if (!trimmed.startsWith("/") || trimmed.startsWith("//")) return null;
-  return trimmed;
 }
 
 export async function GET(
@@ -80,7 +78,8 @@ export async function GET(
               avatarUrl: lineProfile.pictureUrl,
             });
             await setSessionCookie(user.id);
-            const dest = nextParam ?? (user.pinEnabled ? "/" : "/?welcomePin=1");
+            const fallbackNext = nextParam ?? (await consumeOAuthNextCookie());
+            const dest = fallbackNext ?? (user.pinEnabled ? "/" : "/?welcomePin=1");
             return NextResponse.redirect(new URL(dest, req.url));
           }
         }
@@ -101,12 +100,11 @@ export async function GET(
   // Real Supabase OAuth for Google / Facebook when Supabase is configured
   if (isSupabaseConfigured()) {
     if (provider === "google" || provider === "facebook") {
+      await setOAuthNextCookie(nextParam);
       const supabaseUrl = process.env
         .NEXT_PUBLIC_SUPABASE_URL!.trim()
         .replace(/\/+$/, "");
-      const callbackUrl = `${origin}/auth/callback${
-        nextParam ? `?next=${encodeURIComponent(nextParam)}` : ""
-      }`;
+      const callbackUrl = `${origin}/auth/callback`;
       const authorizeUrl = `${supabaseUrl}/auth/v1/authorize?provider=${provider}&redirect_to=${encodeURIComponent(
         callbackUrl,
       )}`;
@@ -120,7 +118,8 @@ export async function GET(
   // Local non-Supabase fallback only
   const user = findOrCreateOAuthUser(provider);
   await setSessionCookie(user.id);
-  const destination = nextParam ?? (user.pinEnabled ? "/" : "/?welcomePin=1");
+  const fallbackNext = nextParam ?? (await consumeOAuthNextCookie());
+  const destination = fallbackNext ?? (user.pinEnabled ? "/" : "/?welcomePin=1");
   return NextResponse.redirect(new URL(destination, req.url));
 }
 
@@ -154,13 +153,12 @@ export async function POST(
           { status: 400 },
         );
       }
+      await setOAuthNextCookie(nextParam);
       const origin = req.nextUrl.origin;
       const supabaseUrl = process.env
         .NEXT_PUBLIC_SUPABASE_URL!.trim()
         .replace(/\/+$/, "");
-      const callbackUrl = `${origin}/auth/callback${
-        nextParam ? `?next=${encodeURIComponent(nextParam)}` : ""
-      }`;
+      const callbackUrl = `${origin}/auth/callback`;
       const authorizeUrl = `${supabaseUrl}/auth/v1/authorize?provider=${provider}&redirect_to=${encodeURIComponent(
         callbackUrl,
       )}`;
