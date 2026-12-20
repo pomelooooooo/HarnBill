@@ -1,5 +1,7 @@
 "use client";
 
+import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { Check } from "lucide-react";
 import { formatThb } from "@harnbill/core";
 import { useI18n } from "@/components/I18nProvider";
@@ -30,20 +32,25 @@ export function PaymentSuccessOverlay({
   onClose,
 }: PaymentSuccessOverlayProps) {
   const { t } = useI18n();
+  const [mounted, setMounted] = useState(false);
 
-  if (!open) return null;
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  if (!open || !mounted) return null;
 
   const refLabel =
     transRef && transRef.trim().length > 0
       ? `BOT Ref: ${transRef} • Verified`
       : `BOT Ref: HB${Date.now().toString().slice(-8)} • Verified`;
 
-  return (
+  return createPortal(
     <div
       role="dialog"
       aria-modal="true"
       aria-label={t("paySuccess.title")}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#141615]/75 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-[10030] flex items-center justify-center bg-[#141615]/75 p-4 pt-[calc(env(safe-area-inset-top,0px)+1rem)] backdrop-blur-sm"
     >
       <style>{`
         @keyframes hbPopIn {
@@ -127,7 +134,8 @@ export function PaymentSuccessOverlay({
           {t("paySuccess.done")}
         </button>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

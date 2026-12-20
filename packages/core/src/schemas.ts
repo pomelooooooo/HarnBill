@@ -17,6 +17,11 @@ export const ThaiBankCodeSchema = z.enum([
   'TRUEMONEY',
 ]);
 
+export const ChannelLogoCodeSchema = z.union([
+  ThaiBankCodeSchema,
+  z.literal('PROMPTPAY'),
+]);
+
 export const NudgeToneSchema = z.enum(['polite', 'friendly', 'bot']);
 
 export const ShareStatusSchema = z.enum(['UNPAID', 'PENDING_VERIFY', 'PAID']);

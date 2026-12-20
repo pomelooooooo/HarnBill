@@ -4,7 +4,10 @@ import {
   THAI_BANKS,
   buildBankLaunchTarget,
   getBankConfig,
+  getChannelBankName,
+  isThaiBankCode,
 } from '../banks';
+import { ChannelLogoCodeSchema } from '../schemas';
 
 describe('banks', () => {
   it('registers all 9 Thai banks with required fields', () => {
@@ -51,5 +54,19 @@ describe('banks', () => {
     const webTarget = buildBankLaunchTarget('KBANK', 'web');
     expect(webTarget.primaryUrl).toBe('');
     expect(webTarget.fallbackUrl).toContain('apps.apple.com');
+  });
+
+  it('validates ChannelLogoCodeSchema and resolves channel bank names', () => {
+    expect(ChannelLogoCodeSchema.safeParse('PROMPTPAY').success).toBe(true);
+    expect(ChannelLogoCodeSchema.safeParse('KBANK').success).toBe(true);
+    expect(ChannelLogoCodeSchema.safeParse('INVALID').success).toBe(false);
+
+    expect(isThaiBankCode('PROMPTPAY')).toBe(false);
+    expect(isThaiBankCode('KBANK')).toBe(true);
+
+    expect(getChannelBankName('PROMPTPAY', 'th')).toBe('พร้อมเพย์ (PromptPay)');
+    expect(getChannelBankName('PROMPTPAY', 'en')).toBe('PromptPay');
+    expect(getChannelBankName('KBANK', 'th')).toBe('กสิกรไทย (K PLUS)');
+    expect(getChannelBankName('KBANK', 'en')).toBe('Kasikornbank (K PLUS)');
   });
 });

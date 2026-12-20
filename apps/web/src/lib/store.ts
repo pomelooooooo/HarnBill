@@ -9,6 +9,7 @@ import {
   type AuthProvider,
   type BillItemInput,
   type BillParticipantInput,
+  type ChannelLogoCode,
   type FriendRecord,
   type InviteBillShareOption,
   type InviteInfo,
@@ -56,7 +57,7 @@ export interface PaymentChannelRecord {
   label: string;
   target: string;
   payeeName: string;
-  bankCode: ThaiBankCode;
+  bankCode: ChannelLogoCode;
   bankAccountNo?: string;
   isDefault: boolean;
 }
@@ -112,7 +113,7 @@ export interface BillRecord {
   paymentChannelId: string;
   promptPayTarget: string;
   payeeName: string;
-  bankCode: ThaiBankCode;
+  bankCode: ChannelLogoCode;
   bankAccountNo?: string;
   subtotalSatang: number;
   discountSatang: number;
@@ -132,7 +133,7 @@ export interface RecurringRuleRecord {
   ownerUserId: string;
   title: string;
   serviceId?: RecurringServiceId | null;
-  bankCode?: ThaiBankCode;
+  bankCode?: ChannelLogoCode;
   ruleType: "FIXED" | "VARIABLE";
   dayOfMonth: number;
   amountSatang: number;
@@ -1484,7 +1485,7 @@ export interface CreateBillInput {
   paymentChannelId?: string;
   promptPayTarget?: string;
   payeeName?: string;
-  bankCode?: ThaiBankCode;
+  bankCode?: ChannelLogoCode;
   bankAccountNo?: string;
   participants: BillParticipantInput[];
   totalSatang?: number;
@@ -1564,19 +1565,29 @@ export async function createBill(input: CreateBillInput): Promise<BillRecord> {
     })),
     shares: splitResult.shares.map((s) => {
       const pInput = input.participants.find((p) => p.id === s.participantId);
+      const matchedUserId =
+        pInput?.userId ?? resolveParticipantUserId(state, s.name);
+      const isOwnerShare =
+        Boolean(matchedUserId && matchedUserId === ownerUserId) ||
+        Boolean(
+          !matchedUserId &&
+            input.ownerUserId &&
+            pInput?.userId === input.ownerUserId,
+        );
       return {
         id: `share-${billId}-${s.participantId}`,
         billId,
         participantId: s.participantId,
         participantName: s.name,
-        userId: pInput?.userId ?? resolveParticipantUserId(state, s.name),
+        userId: matchedUserId,
         shareToken: randomToken(6),
         subtotalSatang: s.subtotalSatang,
         discountSatang: s.discountSatang,
         serviceChargeSatang: s.serviceChargeSatang,
         vatSatang: s.vatSatang,
         amountSatang: s.totalSatang,
-        status: "UNPAID",
+        status: isOwnerShare ? "PAID" : "UNPAID",
+        ...(isOwnerShare ? { paidAt: now } : {}),
       };
     }),
   };
@@ -1761,9 +1772,11 @@ export async function verifySlipForShare(params: {
   slipImagePreview?: string;
   actorUserId?: string;
 }): Promise<{
-  verification: SlipVerificationRecord;
+  verification: SlipVerificationRecord | null;
   bill: BillRecord | null;
   share: BillShareRecord | null;
+  status?: number;
+  error?: string;
 }> {
   if (isSupabaseConfigured() && isUuid(params.billShareId)) {
     return sbVerifySlipForShare(params);
@@ -1779,6 +1792,20 @@ export async function verifySlipForShare(params: {
       targetShare = found;
       break;
     }
+  }
+
+  if (
+    params.actorUserId &&
+    targetBill?.ownerUserId &&
+    params.actorUserId === targetBill.ownerUserId
+  ) {
+    return {
+      verification: null,
+      bill: null,
+      share: null,
+      status: 403,
+      error: "เจ้าของบิลไม่สามารถอัปโหลดสลิปเพื่อโอนเงินเข้าบิลของตัวเองได้",
+    };
   }
 
   if (

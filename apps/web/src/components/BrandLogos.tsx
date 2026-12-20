@@ -16,8 +16,8 @@ import {
 import {
   getBankConfig,
   type BillCategoryId,
+  type ChannelLogoCode,
   type RecurringServiceId,
-  type ThaiBankCode,
 } from "@harnbill/core";
 
 export function HarnBillLogo({
@@ -48,11 +48,17 @@ export function BankLogo({
   size = 36,
   className = "",
 }: {
-  code: ThaiBankCode;
+  code: ChannelLogoCode;
   size?: number;
   className?: string;
 }) {
+  if (code === "PROMPTPAY") {
+    return <PromptPayLogo size={size} className={className} />;
+  }
   const bank = getBankConfig(code);
+  if (!bank) {
+    return <PromptPayLogo size={size} className={className} />;
+  }
   return (
     <img
       src={`/logos/${bank.logoFile}`}

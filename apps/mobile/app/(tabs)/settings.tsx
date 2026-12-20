@@ -29,9 +29,10 @@ import {
   AVATAR_COLOR_PRESETS,
   PromptPayTargetSchema,
   formatThb,
-  getBankConfig,
+  getChannelBankName,
   maskAccountDisplay,
   parsePromptPayPayload,
+  type ChannelLogoCode,
   type FriendRecord,
   type ThaiBankCode,
   type UserProfile,
@@ -75,7 +76,7 @@ export default function SettingsScreen() {
   const [settledBills, setSettledBills] = useState<BillRecord[]>([]);
   const [channels, setChannels] = useState<PaymentChannel[]>([]);
   const [defaultBank, setDefaultBank] = useState<ThaiBankCode>('KBANK');
-  const [newChannelBank, setNewChannelBank] = useState<ThaiBankCode>('KBANK');
+  const [newChannelBank, setNewChannelBank] = useState<ChannelLogoCode>('KBANK');
 
   // Edit Profile form
   const [editName, setEditName] = useState('');
@@ -162,6 +163,7 @@ export default function SettingsScreen() {
     const parsed = parsePromptPayPayload(clip.trim());
     if (parsed.valid && parsed.target) {
       setTarget(parsed.target);
+      setNewChannelBank('PROMPTPAY');
       if (parsed.payeeName) setPayeeName(parsed.payeeName);
       if (!label.trim()) setLabel(`PromptPay (${parsed.maskedTarget ?? ''})`);
       Alert.alert('นำเข้าจาก QR สำเร็จ!', `พบ ${parsed.maskedTarget ?? parsed.target}`);
@@ -186,9 +188,9 @@ export default function SettingsScreen() {
       return;
     }
 
-    const bank = getBankConfig(newChannelBank);
+    const bankName = getChannelBankName(newChannelBank, 'th');
     addPaymentChannel({
-      label: label.trim() || `พร้อมเพย์ (${bank.shortLabel})`,
+      label: label.trim() || `พร้อมเพย์ (${bankName})`,
       target: parsed.data,
       payeeName: payeeName.trim() || user?.displayName || 'เจ้าของบัญชี',
       bankCode: newChannelBank,
@@ -453,10 +455,11 @@ export default function SettingsScreen() {
           <Text style={styles.qrImportText}>{t('profile.importMyQr')}</Text>
         </Pressable>
 
-        <BankPickerGrid
+        <BankPickerGrid<ChannelLogoCode>
           value={newChannelBank}
           onChange={setNewChannelBank}
           logoSize={30}
+          includePromptPay
         />
 
         <TextInput

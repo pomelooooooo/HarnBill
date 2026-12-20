@@ -1,4 +1,9 @@
-import type { BankConfig, BankLaunchTarget, ThaiBankCode } from './types';
+import type {
+  BankConfig,
+  BankLaunchTarget,
+  ChannelLogoCode,
+  ThaiBankCode,
+} from './types';
 
 export const THAI_BANKS: readonly BankConfig[] = [
   {
@@ -148,6 +153,26 @@ export const BANK_REGISTRY: Record<ThaiBankCode, BankConfig> = THAI_BANKS.reduce
  */
 export function getBankConfig(code: ThaiBankCode): BankConfig {
   return BANK_REGISTRY[code];
+}
+
+/**
+ * Type guard checking whether a code is one of the 9 Thai bank/wallet codes.
+ */
+export function isThaiBankCode(code: string): code is ThaiBankCode {
+  return Object.prototype.hasOwnProperty.call(BANK_REGISTRY, code);
+}
+
+/**
+ * Return a localized display name for a receive-channel logo code (including PROMPTPAY).
+ */
+export function getChannelBankName(
+  code: ChannelLogoCode,
+  locale: 'th' | 'en' = 'th',
+): string {
+  if (code === 'PROMPTPAY') {
+    return locale === 'en' ? 'PromptPay' : 'พร้อมเพย์ (PromptPay)';
+  }
+  return locale === 'en' ? getBankConfig(code).nameEn : getBankConfig(code).nameTh;
 }
 
 /**

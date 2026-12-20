@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
+  ChannelLogoCodeSchema,
   isValidPromptPayTarget,
   normalizePromptPayTarget,
-  ThaiBankCodeSchema,
 } from "@harnbill/core";
 import { getCurrentUser } from "@/lib/auth";
 import { deleteChannel, listChannels, upsertChannel } from "@/lib/store";
@@ -24,7 +24,7 @@ export async function POST(req: NextRequest) {
         : "";
     const payeeName =
       typeof body.payeeName === "string" ? body.payeeName.trim() : "";
-    const bankParsed = ThaiBankCodeSchema.safeParse(body.bankCode ?? "KBANK");
+    const bankParsed = ChannelLogoCodeSchema.safeParse(body.bankCode ?? "KBANK");
 
     if (!label || !target || !payeeName || !bankParsed.success) {
       return NextResponse.json(

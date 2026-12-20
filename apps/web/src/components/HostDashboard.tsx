@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import Link from "next/link";
 import jsQR from "jsqr";
 import {
+  Bell,
   CalendarClock,
   Camera,
   Check,
@@ -40,6 +41,7 @@ import {
   maskAccountDisplay,
   parsePromptPayPayload,
   type BillCategoryId,
+  type ChannelLogoCode,
   type FriendRecord,
   type NudgeTone,
   type RecurringOneTimeItemInput,
@@ -115,6 +117,39 @@ interface RichToastState {
   message: string;
   tone: "success" | "danger";
   copyUrl?: string;
+}
+
+interface PaymentNotifEvent {
+  id: string;
+  billId: string;
+  billTitle: string;
+  kind: "PAID" | "PENDING_VERIFY" | "YOUR_SHARE_PAID";
+  actorName: string;
+  amountSatang: number;
+  bankName?: string | null;
+  transRef?: string | null;
+  timestamp: string;
+}
+
+function formatRelativeNotifTime(
+  iso: string,
+  locale: "th" | "en",
+  justNowLabel: string,
+): string {
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts) || ts <= 0) return justNowLabel;
+  const diffMs = Math.max(0, Date.now() - ts);
+  if (diffMs < 60_000) return justNowLabel;
+  if (diffMs < 3_600_000) {
+    const mins = Math.floor(diffMs / 60_000);
+    return locale === "en" ? `${mins}m ago` : `${mins} นาทีที่แล้ว`;
+  }
+  if (diffMs < 86_400_000) {
+    const hrs = Math.floor(diffMs / 3_600_000);
+    return locale === "en" ? `${hrs}h ago` : `${hrs} ชม. ที่แล้ว`;
+  }
+  const days = Math.floor(diffMs / 86_400_000);
+  return locale === "en" ? `${days}d ago` : `${days} วันที่แล้ว`;
 }
 
 const FALLBACK_USER: UserProfile = {
@@ -470,22 +505,169 @@ export function HostDashboard({
   const [chLabel, setChLabel] = useState("");
   const [chTarget, setChTarget] = useState("");
   const [chPayeeName, setChPayeeName] = useState(user.displayName);
-  const [chBankCode, setChBankCode] = useState<ThaiBankCode>(
+  const [chBankCode, setChBankCode] = useState<ChannelLogoCode>(
     user.defaultPayerBankCode ?? "KBANK",
   );
 
-  const showToast = (
-    message: string,
-    tone: "success" | "danger" = "success",
-    copyUrl?: string,
-  ) => {
-    setRichToast({ message, tone, copyUrl });
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(
-      () => setRichToast(null),
-      copyUrl ? 4500 : 2800,
+  // Notification Center State & Persistence
+  const prevBillsRef = useRef<BillRecord[]>(initialBills);
+  const [notifDrawerOpen, setNotifDrawerOpen] = useState(false);
+  const [highlightedBillId, setHighlightedBillId] = useState<string | null>(
+    null,
+  );
+  const [browserNotifPerm, setBrowserNotifPerm] = useState<
+    NotificationPermission | "unsupported"
+  >("unsupported");
+  const [readNotifIds, setReadNotifIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    prevBillsRef.current = bills;
+  }, [bills]);
+
+  useEffect(() => {
+    if (typeof window !== "undefined" && "Notification" in window) {
+      setBrowserNotifPerm(Notification.permission);
+    }
+  }, []);
+
+  const notifEvents = useMemo<PaymentNotifEvent[]>(() => {
+    const events: PaymentNotifEvent[] = [];
+    for (const bill of bills) {
+      const isOwner = getBillDirection(bill, user) === "OWED";
+      if (isOwner) {
+        for (const share of bill.shares) {
+          if (share.userId === user.id) continue;
+          if (share.status === "PAID") {
+            events.push({
+              id: `paid:${bill.id}:${share.id}:${share.paidAt ?? ""}`,
+              billId: bill.id,
+              billTitle: bill.title,
+              kind: "PAID",
+              actorName: share.participantName,
+              amountSatang: share.amountSatang,
+              bankName: share.slipVerification?.sendingBankName ?? null,
+              transRef: share.slipVerification?.transRef ?? null,
+              timestamp:
+                share.paidAt ??
+                share.slipVerification?.createdAt ??
+                bill.updatedAt,
+            });
+          } else if (share.status === "PENDING_VERIFY") {
+            events.push({
+              id: `pending:${bill.id}:${share.id}:${share.slipVerification?.createdAt ?? ""}`,
+              billId: bill.id,
+              billTitle: bill.title,
+              kind: "PENDING_VERIFY",
+              actorName: share.participantName,
+              amountSatang: share.amountSatang,
+              bankName: share.slipVerification?.sendingBankName ?? null,
+              transRef: share.slipVerification?.transRef ?? null,
+              timestamp: share.slipVerification?.createdAt ?? bill.updatedAt,
+            });
+          }
+        }
+      } else {
+        const myShare = findUserShareInBill(bill, user);
+        if (myShare && myShare.status === "PAID") {
+          events.push({
+            id: `owing-paid:${bill.id}:${myShare.id}:${myShare.paidAt ?? ""}`,
+            billId: bill.id,
+            billTitle: bill.title,
+            kind: "YOUR_SHARE_PAID",
+            actorName: bill.payeeName,
+            amountSatang: myShare.amountSatang,
+            bankName: myShare.slipVerification?.sendingBankName ?? null,
+            transRef: myShare.slipVerification?.transRef ?? null,
+            timestamp: myShare.paidAt ?? bill.updatedAt,
+          });
+        }
+      }
+    }
+    events.sort(
+      (a, b) => (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0),
     );
-  };
+    return events.slice(0, 30);
+  }, [bills, user]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const key = `harnbill_notif_read_${user.id}`;
+    try {
+      const raw = window.localStorage.getItem(key);
+      if (raw === null) {
+        const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+        const oldIds = notifEvents
+          .filter((ev) => (Date.parse(ev.timestamp) || 0) < cutoff)
+          .map((ev) => ev.id);
+        window.localStorage.setItem(key, JSON.stringify(oldIds));
+        setReadNotifIds(oldIds);
+      } else {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          setReadNotifIds(parsed.filter((x) => typeof x === "string"));
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    // Only seed/hydrate on user.id change
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user.id]);
+
+  const readNotifSet = useMemo(() => new Set(readNotifIds), [readNotifIds]);
+  const unreadCount = useMemo(
+    () => notifEvents.filter((ev) => !readNotifSet.has(ev.id)).length,
+    [notifEvents, readNotifSet],
+  );
+
+  const persistReadIds = useCallback(
+    (nextIds: string[]) => {
+      const trimmed = nextIds.slice(-200);
+      setReadNotifIds(trimmed);
+      if (typeof window !== "undefined") {
+        try {
+          window.localStorage.setItem(
+            `harnbill_notif_read_${user.id}`,
+            JSON.stringify(trimmed),
+          );
+        } catch {
+          // ignore
+        }
+      }
+    },
+    [user.id],
+  );
+
+  const markNotifRead = useCallback(
+    (id: string) => {
+      if (readNotifSet.has(id)) return;
+      persistReadIds([...readNotifIds, id]);
+    },
+    [persistReadIds, readNotifIds, readNotifSet],
+  );
+
+  const markAllNotifsRead = useCallback(() => {
+    const merged = Array.from(
+      new Set([...readNotifIds, ...notifEvents.map((ev) => ev.id)]),
+    );
+    persistReadIds(merged);
+  }, [notifEvents, persistReadIds, readNotifIds]);
+
+  const showToast = useCallback(
+    (
+      message: string,
+      tone: "success" | "danger" = "success",
+      copyUrl?: string,
+    ) => {
+      setRichToast({ message, tone, copyUrl });
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = setTimeout(
+        () => setRichToast(null),
+        copyUrl ? 4500 : 2800,
+      );
+    },
+    [],
+  );
 
   const copyText = async (text: string, msg: string) => {
     try {
@@ -517,37 +699,90 @@ export function HostDashboard({
       const data = await res.json();
       if (!Array.isArray(data.bills)) return;
       const nextBills: BillRecord[] = data.bills;
+      const prevMap = new Map(prevBillsRef.current.map((b) => [b.id, b]));
 
-      setBills((prev) => {
-        const newlySettled = nextBills.find((nb) => {
-          if (nb.status !== "SETTLED") return false;
-          const old = prev.find((ob) => ob.id === nb.id);
-          return Boolean(old && old.status !== "SETTLED");
-        });
-        if (newlySettled) {
-          showToast(
-            t("toast.settledArchived", { title: newlySettled.title }),
-            "success",
-          );
+      for (const nb of nextBills) {
+        const old = prevMap.get(nb.id);
+        if (!old) continue;
+
+        const isOwner = getBillDirection(nb, user) === "OWED";
+        if (isOwner) {
+          for (const ns of nb.shares) {
+            if (ns.userId === user.id) continue;
+            const os = old.shares.find((s) => s.id === ns.id);
+            if (!os) continue;
+            if (os.status !== "PAID" && ns.status === "PAID") {
+              const msg = t("notif.paidToast", {
+                name: ns.participantName,
+                amount: formatThb(ns.amountSatang),
+                title: nb.title,
+              });
+              showToast(msg, "success");
+              if (
+                typeof window !== "undefined" &&
+                "Notification" in window &&
+                Notification.permission === "granted"
+              ) {
+                try {
+                  new Notification("HarnBill", { body: msg });
+                } catch {
+                  // ignore notification errors
+                }
+              }
+            } else if (
+              os.status === "UNPAID" &&
+              ns.status === "PENDING_VERIFY"
+            ) {
+              showToast(
+                t("notif.pendingToast", {
+                  name: ns.participantName,
+                  amount: formatThb(ns.amountSatang),
+                  title: nb.title,
+                }),
+                "success",
+              );
+            }
+          }
+        } else {
+          const ns = findUserShareInBill(nb, user);
+          const os = findUserShareInBill(old, user);
+          if (ns && os && os.status !== "PAID" && ns.status === "PAID") {
+            showToast(
+              t("notif.yourSharePaid", {
+                amount: formatThb(ns.amountSatang),
+                title: nb.title,
+              }),
+              "success",
+            );
+          }
         }
-        return nextBills;
-      });
+
+        if (nb.status === "SETTLED" && old.status !== "SETTLED") {
+          showToast(t("toast.settledArchived", { title: nb.title }), "success");
+        }
+      }
+
+      prevBillsRef.current = nextBills;
+      setBills(nextBills);
     } catch {
       // ignore transient network errors during background sync
     }
-  }, [t]);
+  }, [showToast, t, user]);
 
   useEffect(() => {
-    if (activeTab !== "bills") return;
-    const hasUnsettled = activeBills.length > 0;
+    const hasUnsettled = bills.some((b) => b.status !== "SETTLED");
 
     const handleVisibility = () => {
       if (document.visibilityState === "visible") {
         void refreshBillsFromServer();
       }
     };
+    const handleFocus = () => {
+      void refreshBillsFromServer();
+    };
 
     document.addEventListener("visibilitychange", handleVisibility);
+    window.addEventListener("focus", handleFocus);
 
     let intervalId: ReturnType<typeof setInterval> | null = null;
     if (hasUnsettled) {
@@ -555,14 +790,15 @@ export function HostDashboard({
         if (!document.hidden) {
           void refreshBillsFromServer();
         }
-      }, 12000);
+      }, 10000);
     }
 
     return () => {
       document.removeEventListener("visibilitychange", handleVisibility);
+      window.removeEventListener("focus", handleFocus);
       if (intervalId) clearInterval(intervalId);
     };
-  }, [activeTab, activeBills.length, refreshBillsFromServer]);
+  }, [bills, refreshBillsFromServer]);
 
   const settledBills = useMemo(
     () => bills.filter((b) => b.status === "SETTLED"),
@@ -586,7 +822,7 @@ export function HostDashboard({
         for (const share of bill.shares) {
           if (share.status === "PAID") {
             totalCollectedSatang += share.amountSatang;
-          } else {
+          } else if (share.userId !== user.id) {
             owedToYouSatang += share.amountSatang;
             if (share.status === "PENDING_VERIFY") {
               pendingManualCount += 1;
@@ -1407,8 +1643,9 @@ export function HostDashboard({
           const parsed = parsePromptPayPayload(decoded);
           if (parsed.valid && parsed.target) {
             setChTarget(parsed.target);
+            setChBankCode("PROMPTPAY");
             if (!chLabel.trim()) {
-              setChLabel(`PromptPay ${chBankCode} (My QR)`);
+              setChLabel("PromptPay (My QR)");
             }
             if (!chPayeeName.trim() && parsed.payeeName) {
               setChPayeeName(parsed.payeeName);
@@ -1424,8 +1661,9 @@ export function HostDashboard({
           const digits = decoded.match(/0066\d{9}/)?.[0];
           if (digits) {
             setChTarget(`0${digits.slice(4)}`);
+            setChBankCode("PROMPTPAY");
             if (!chLabel.trim()) {
-              setChLabel(`PromptPay ${chBankCode} (My QR)`);
+              setChLabel("PromptPay (My QR)");
             }
             showToast(
               locale === "en"
@@ -1454,7 +1692,15 @@ export function HostDashboard({
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        label: chLabel.trim() || `PromptPay ${chBankCode}`,
+        label:
+          chLabel.trim() ||
+          (chBankCode === "PROMPTPAY"
+            ? "PromptPay"
+            : isValidPromptPayTarget(chTarget)
+              ? `PromptPay ${chBankCode}`
+              : locale === "en"
+                ? `${chBankCode} Account`
+                : `บัญชี ${chBankCode}`),
         target: chTarget,
         payeeName: chPayeeName.trim() || user.displayName,
         bankCode: chBankCode,
@@ -1503,40 +1749,53 @@ export function HostDashboard({
   return (
     <TinoAppFrame>
       {/* Rich Floating Alert Toast (Create / Delete / Info) */}
-      {richToast && (
-        <div
-          role="status"
-          className={`fixed left-1/2 top-5 z-50 flex max-w-[92vw] -translate-x-1/2 items-center gap-2.5 rounded-2xl border bg-[#141615] px-4 py-3 text-xs font-extrabold text-white shadow-2xl transition-all ${
-            richToast.tone === "danger"
-              ? "border-rose-500/40"
-              : "border-[#6CE052]/40"
-          }`}
-        >
-          <span
-            className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-black text-white ${
-              richToast.tone === "danger" ? "bg-rose-500" : "tino-green-grad"
+      {mounted &&
+        richToast &&
+        createPortal(
+          <div
+            role="status"
+            className={`fixed left-1/2 z-[10050] tino-toast-safe-top -translate-x-1/2 flex w-[min(92vw,420px)] items-center gap-2.5 rounded-2xl border bg-[#141615]/95 px-4 py-3 text-xs font-extrabold text-white shadow-[0_14px_38px_rgba(0,0,0,0.45)] backdrop-blur-md transition-all ${
+              richToast.tone === "danger"
+                ? "border-rose-500/40"
+                : "border-[#6CE052]/40"
             }`}
           >
-            {richToast.tone === "danger" ? (
-              <Trash2 size={12} />
-            ) : (
-              <Check size={13} strokeWidth={3} />
+            <span
+              className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-black text-white ${
+                richToast.tone === "danger" ? "bg-rose-500" : "tino-green-grad"
+              }`}
+            >
+              {richToast.tone === "danger" ? (
+                <Trash2 size={12} />
+              ) : (
+                <Check size={13} strokeWidth={3} />
+              )}
+            </span>
+            <span className="flex-1 line-clamp-2 leading-snug">
+              {richToast.message}
+            </span>
+            {richToast.copyUrl && (
+              <button
+                type="button"
+                onClick={() =>
+                  void copyText(richToast.copyUrl!, t("toast.groupCopied"))
+                }
+                className="shrink-0 rounded-full bg-[#6CE052] px-2.5 py-1 text-[11px] font-black text-[#141615]"
+              >
+                {t("toast.copyLinkBtn")}
+              </button>
             )}
-          </span>
-          <span className="truncate">{richToast.message}</span>
-          {richToast.copyUrl && (
             <button
               type="button"
-              onClick={() =>
-                void copyText(richToast.copyUrl!, t("toast.groupCopied"))
-              }
-              className="shrink-0 rounded-full bg-[#6CE052] px-2.5 py-1 text-[11px] font-black text-[#141615]"
+              onClick={() => setRichToast(null)}
+              aria-label="Dismiss notification"
+              className="shrink-0 rounded-full p-1 text-white/60 transition hover:bg-white/10 hover:text-white"
             >
-              {t("toast.copyLinkBtn")}
+              <X size={14} />
             </button>
-          )}
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
 
       {/* Overlays */}
       <PinLockOverlay
@@ -1726,6 +1985,20 @@ export function HostDashboard({
               <div className="flex shrink-0 items-center gap-1.5">
                 <button
                   type="button"
+                  onClick={() => setNotifDrawerOpen(true)}
+                  title={t("notif.title")}
+                  aria-label={t("notif.title")}
+                  className="relative flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-white/10 text-white transition hover:bg-white/20"
+                >
+                  <Bell size={16} />
+                  {unreadCount > 0 && (
+                    <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#6CE052] px-1 text-[9px] font-black text-[#141615] ring-2 ring-[#141615]">
+                      {unreadCount > 9 ? "9+" : unreadCount}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
                   onClick={() =>
                     setFriendQrState({
                       open: true,
@@ -1904,7 +2177,12 @@ export function HostDashboard({
                   return (
                     <section
                       key={bill.id}
-                      className="rounded-[26px] border border-[#E5E8E5] bg-white p-4 shadow-xs"
+                      data-bill-id={bill.id}
+                      className={`rounded-[26px] border bg-white p-4 shadow-xs transition-all ${
+                        highlightedBillId === bill.id
+                          ? "border-[#2EA63A] ring-2 ring-[#6CE052]"
+                          : "border-[#E5E8E5]"
+                      }`}
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="flex min-w-0 items-center gap-2.5">
@@ -2028,64 +2306,73 @@ export function HostDashboard({
                               href={`/p/${bill.groupToken}`}
                               className="flex flex-1 items-center justify-center rounded-xl bg-[#141615] px-3 py-2 text-[11px] font-bold text-[#6CE052]"
                             >
-                              {t("home.openPay")}
+                              {t("home.viewBillOwner")}
                             </Link>
                           </div>
 
                           {/* Per-member share status rows */}
                           <div className="mt-3 space-y-2 border-t border-[#F2F4F2] pt-3">
-                            {bill.shares.map((share) => (
-                              <div
-                                key={share.id}
-                                className="flex items-center justify-between gap-2 text-xs"
-                              >
-                                <div className="flex items-center gap-2">
-                                  <span
-                                    className={`h-2 w-2 rounded-full ${
-                                      share.status === "PAID"
-                                        ? "bg-[#2EA63A]"
-                                        : share.status === "PENDING_VERIFY"
-                                          ? "bg-[#F5D227]"
-                                          : "bg-[#C5CCC5]"
-                                    }`}
-                                  />
-                                  <span className="font-bold text-[#141615]">
-                                    {share.participantName}
-                                  </span>
+                            {bill.shares.map((share) => {
+                              const isSelfShare = share.userId === user.id;
+                              return (
+                                <div
+                                  key={share.id}
+                                  className="flex items-center justify-between gap-2 text-xs"
+                                >
+                                  <div className="flex items-center gap-2">
+                                    <span
+                                      className={`h-2 w-2 rounded-full ${
+                                        share.status === "PAID"
+                                          ? "bg-[#2EA63A]"
+                                          : share.status === "PENDING_VERIFY"
+                                            ? "bg-[#F5D227]"
+                                            : "bg-[#C5CCC5]"
+                                      }`}
+                                    />
+                                    <span className="font-bold text-[#141615]">
+                                      {share.participantName}
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="tabular-nums font-extrabold text-[#141615]">
+                                      {formatThb(share.amountSatang)}
+                                    </span>
+                                    {isSelfShare ? (
+                                      <span className="rounded-full bg-[#EAF9E6] px-2 py-0.5 text-[10px] font-bold text-[#228B2E]">
+                                        {locale === "en" ? "Owner" : "เจ้าของบิล"}
+                                      </span>
+                                    ) : (
+                                      share.status !== "PAID" && (
+                                        <>
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setNudgeTarget({ bill, share })
+                                            }
+                                            className="rounded-lg bg-[#F5D227]/30 px-2 py-1 text-[10px] font-extrabold text-[#141615]"
+                                          >
+                                            {t("home.nudge")}
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              void handleSetShareStatus(
+                                                bill,
+                                                share,
+                                                "PAID",
+                                              )
+                                            }
+                                            className="rounded-lg bg-[#2EA63A] px-2 py-1 text-[10px] font-extrabold text-white"
+                                          >
+                                            ✓
+                                          </button>
+                                        </>
+                                      )
+                                    )}
+                                  </div>
                                 </div>
-                                <div className="flex items-center gap-1.5">
-                                  <span className="tabular-nums font-extrabold text-[#141615]">
-                                    {formatThb(share.amountSatang)}
-                                  </span>
-                                  {share.status !== "PAID" && (
-                                    <>
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          setNudgeTarget({ bill, share })
-                                        }
-                                        className="rounded-lg bg-[#F5D227]/30 px-2 py-1 text-[10px] font-extrabold text-[#141615]"
-                                      >
-                                        {t("home.nudge")}
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          void handleSetShareStatus(
-                                            bill,
-                                            share,
-                                            "PAID",
-                                          )
-                                        }
-                                        className="rounded-lg bg-[#2EA63A] px-2 py-1 text-[10px] font-extrabold text-white"
-                                      >
-                                        ✓
-                                      </button>
-                                    </>
-                                  )}
-                                </div>
-                              </div>
-                            ))}
+                              );
+                            })}
                           </div>
                         </>
                       ) : (
@@ -2483,6 +2770,7 @@ export function HostDashboard({
               <div className="grid grid-cols-1 gap-2">
                 {channels.map((c) => {
                   const selected = c.id === selectedChannelId;
+                  const isPromptPay = isValidPromptPayTarget(c.target);
                   return (
                     <button
                       key={c.id}
@@ -2497,8 +2785,23 @@ export function HostDashboard({
                       <div className="flex items-center gap-3">
                         <BankLogo code={c.bankCode} size={34} />
                         <div>
-                          <div className="text-xs font-extrabold text-[#141615]">
-                            {c.label}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-xs font-extrabold text-[#141615]">
+                              {c.label}
+                            </span>
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                isPromptPay
+                                  ? "bg-[#EAF9E6] text-[#228B2E]"
+                                  : "bg-amber-50 text-amber-700"
+                              }`}
+                            >
+                              {isPromptPay
+                                ? "PromptPay QR"
+                                : locale === "en"
+                                  ? "Bank Account (No QR)"
+                                  : "เลขบัญชี (ไม่มี QR)"}
+                            </span>
                           </div>
                           <div className="text-[11px] text-[#5A625B]">
                             {c.target}
@@ -2506,7 +2809,7 @@ export function HostDashboard({
                         </div>
                       </div>
                       {selected && (
-                        <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#2EA63A] text-white">
+                        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#2EA63A] text-white">
                           <Check size={12} strokeWidth={3} />
                         </span>
                       )}
@@ -2514,6 +2817,21 @@ export function HostDashboard({
                   );
                 })}
               </div>
+              {(() => {
+                const selectedCh = channels.find(
+                  (c) => c.id === selectedChannelId,
+                );
+                if (!selectedCh || isValidPromptPayTarget(selectedCh.target)) {
+                  return null;
+                }
+                return (
+                  <p className="mt-2.5 rounded-xl bg-amber-50 px-3 py-2 text-[11px] font-medium text-amber-800">
+                    {locale === "en"
+                      ? "⚠ Bank account numbers won't generate a PromptPay QR — friends will copy account & amount to transfer manually. Add a PromptPay number in Profile for auto-filled QR."
+                      : "⚠ เลขบัญชีธนาคารจะไม่มี PromptPay QR (เพื่อนต้องคัดลอกเลขบัญชีและยอดโอนเอง) — เพิ่มเบอร์พร้อมเพย์ในหน้าโปรไฟล์เพื่อสร้าง QR กรอกยอดอัตโนมัติ"}
+                  </p>
+                );
+              })()}
             </section>
 
             <button
@@ -3121,31 +3439,49 @@ export function HostDashboard({
               </label>
 
               <div className="space-y-2">
-                {channels.map((ch) => (
-                  <div
-                    key={ch.id}
-                    className="flex items-center justify-between rounded-2xl border border-[#E5E8E5] bg-[#F6F7F6]/60 p-3"
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <BankLogo code={ch.bankCode} size={34} />
-                      <div>
-                        <div className="text-xs font-extrabold text-[#141615]">
-                          {ch.label}
-                        </div>
-                        <div className="text-[11px] text-[#5A625B]">
-                          {ch.payeeName} • {ch.target}
+                {channels.map((ch) => {
+                  const isPromptPay = isValidPromptPayTarget(ch.target);
+                  return (
+                    <div
+                      key={ch.id}
+                      className="flex items-center justify-between rounded-2xl border border-[#E5E8E5] bg-[#F6F7F6]/60 p-3"
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <BankLogo code={ch.bankCode} size={34} />
+                        <div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-xs font-extrabold text-[#141615]">
+                              {ch.label}
+                            </span>
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                isPromptPay
+                                  ? "bg-[#EAF9E6] text-[#228B2E]"
+                                  : "bg-amber-50 text-amber-700"
+                              }`}
+                            >
+                              {isPromptPay
+                                ? "PromptPay QR"
+                                : locale === "en"
+                                  ? "Bank Account (No QR)"
+                                  : "เลขบัญชี (ไม่มี QR)"}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-[#5A625B]">
+                            {ch.payeeName} • {ch.target}
+                          </div>
                         </div>
                       </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteChannel(ch.id)}
+                        className="rounded-xl p-1.5 text-rose-500 hover:bg-rose-50"
+                      >
+                        <Trash2 size={14} />
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => void handleDeleteChannel(ch.id)}
-                      className="rounded-xl p-1.5 text-rose-500 hover:bg-rose-50"
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
 
               <form
@@ -3160,6 +3496,7 @@ export function HostDashboard({
                   value={chBankCode}
                   onChange={setChBankCode}
                   variant="compact"
+                  includePromptPay
                 />
                 <input
                   type="text"
@@ -3181,12 +3518,12 @@ export function HostDashboard({
                   >
                     {isValidPromptPayTarget(chTarget)
                       ? locale === "en"
-                        ? "✓ Valid PromptPay — auto-generates PromptPay QR"
-                        : "✓ เบอร์/รหัสพร้อมเพย์ถูกต้อง — สร้าง PromptPay QR อัตโนมัติ"
+                        ? "✓ Valid PromptPay — auto-generates exact-amount QR (friends scan to auto-fill recipient & amount)"
+                        : "✓ เบอร์/รหัสพร้อมเพย์ถูกต้อง — สร้าง PromptPay QR อัตโนมัติ (เพื่อนสแกนแล้วดึงผู้รับ + ยอดเงินเป๊ะทันที)"
                       : chTarget.replace(/\D/g, "").length >= 10
                         ? locale === "en"
-                          ? "⚠ Bank account number — bills will show copyable account info instead of PromptPay QR"
-                          : "⚠ เลขบัญชีธนาคาร (ไม่ใช่พร้อมเพย์) — หน้าจ่ายเงินจะแสดงเลขบัญชีให้คัดลอกแทนรูป PromptPay QR"
+                          ? "⚠ Bank account number (cannot generate PromptPay QR or auto-fill in bank apps) — friends must copy & paste manually. Use a 10-digit PromptPay mobile (0xx...) or 13-digit National ID for auto-filled QR."
+                          : "⚠ เลขบัญชีธนาคาร (ไม่สามารถสร้าง PromptPay QR และแอปธนาคารไม่กรอกยอดอัตโนมัติ) — เพื่อนจะต้องคัดลอกเลขบัญชีและยอดไปวางโอนเอง แนะนำให้ใช้เบอร์พร้อมเพย์ 10 หลัก (0xx...) หรือเลขบัตร 13 หลักแทน"
                         : locale === "en"
                           ? "Enter 10-digit mobile (0xx...), 13-digit National ID, or 15-digit e-Wallet"
                           : "กรอกเบอร์มือถือ 10 หลัก (0xx...), เลขบัตรประชาชน 13 หลัก หรือ e-Wallet 15 หลัก"}
@@ -3253,8 +3590,8 @@ export function HostDashboard({
       {/* MODAL 1: ISSUE THIS MONTH (VARIABLE + BUNDLE + ONE-TIME) */}
       {/* ============================================================ */}
       {issueRule && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 p-0 sm:items-center sm:p-4">
-          <div className="max-h-[90vh] w-full max-w-[430px] overflow-y-auto rounded-t-[30px] bg-white p-5 shadow-2xl sm:rounded-[30px]">
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 p-0 pt-[calc(env(safe-area-inset-top,0px)+3.25rem)] sm:items-center sm:p-4 sm:pt-4">
+          <div className="max-h-full w-full max-w-[430px] overflow-y-auto rounded-t-[30px] bg-white p-5 shadow-2xl sm:max-h-[90vh] sm:rounded-[30px]">
             <div className="flex items-center justify-between">
               <div>
                 <h3 className="text-base font-extrabold text-[#141615]">
@@ -3445,10 +3782,10 @@ export function HostDashboard({
       {/* MODAL 2: ADD/EDIT RECURRING RULE BUILDER (tap cards, no dropdown) */}
       {/* ============================================================ */}
       {builderOpen && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 p-0 sm:items-center sm:p-4">
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 p-0 pt-[calc(env(safe-area-inset-top,0px)+3.25rem)] sm:items-center sm:p-4 sm:pt-4">
           <form
             onSubmit={handleSaveBuilder}
-            className="max-h-[90vh] w-full max-w-[430px] overflow-y-auto rounded-t-[30px] bg-white p-5 shadow-2xl sm:rounded-[30px]"
+            className="max-h-full w-full max-w-[430px] overflow-y-auto rounded-t-[30px] bg-white p-5 shadow-2xl sm:max-h-[90vh] sm:rounded-[30px]"
           >
             <div className="flex items-center justify-between">
               <div>
@@ -3808,7 +4145,7 @@ export function HostDashboard({
       {/* MODAL 3: POLITE NUDGE */}
       {/* ============================================================ */}
       {nudgeTarget && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 p-0 sm:items-center sm:p-4">
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 p-0 pt-[calc(env(safe-area-inset-top,0px)+3.25rem)] sm:items-center sm:p-4 sm:pt-4">
           <div className="w-full max-w-[430px] rounded-t-[30px] bg-white p-5 shadow-2xl sm:rounded-[30px]">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-extrabold text-[#141615]">
@@ -3873,6 +4210,203 @@ export function HostDashboard({
           </div>
         </div>
       )}
+
+      {/* ============================================================ */}
+      {/* MODAL 4: NOTIFICATION CENTER DRAWER */}
+      {/* ============================================================ */}
+      {mounted &&
+        notifDrawerOpen &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={t("notif.title")}
+            onClick={() => setNotifDrawerOpen(false)}
+            className="fixed inset-0 z-[10020] flex items-end justify-center bg-[#141615]/60 p-0 pt-[calc(env(safe-area-inset-top,0px)+3.25rem)] backdrop-blur-xs sm:items-center sm:p-4 sm:pt-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="flex max-h-full w-full max-w-[440px] flex-col overflow-hidden rounded-t-[30px] bg-white shadow-2xl sm:max-h-[85vh] sm:rounded-[30px]"
+            >
+              {/* Drawer Header */}
+              <div className="flex items-center justify-between border-b border-[#E5E8E5] px-5 py-4">
+                <div className="flex items-center gap-2">
+                  <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#EAF9E6] text-[#228B2E]">
+                    <Bell size={16} />
+                  </span>
+                  <h3 className="text-base font-extrabold text-[#141615]">
+                    {t("notif.title")}
+                  </h3>
+                  {unreadCount > 0 && (
+                    <span className="rounded-full bg-[#6CE052] px-2 py-0.5 text-[10px] font-black text-[#141615]">
+                      {unreadCount}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {unreadCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={markAllNotifsRead}
+                      className="rounded-full bg-[#F6F7F6] px-2.5 py-1 text-[11px] font-bold text-[#228B2E] transition hover:bg-[#EAF9E6]"
+                    >
+                      {t("notif.markAllRead")}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setNotifDrawerOpen(false)}
+                    aria-label="Close notifications"
+                    className="rounded-full bg-[#F6F7F6] p-2 text-[#5A625B] transition hover:bg-[#E5E8E5]"
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
+              </div>
+
+              {/* Optional Browser Alert Toggle (desktop / supported PWA only) */}
+              {browserNotifPerm !== "unsupported" &&
+                browserNotifPerm !== "denied" && (
+                  <div className="flex items-center justify-between border-b border-[#F2F4F2] bg-[#F6F7F6]/60 px-5 py-2.5 text-xs">
+                    {browserNotifPerm === "granted" ? (
+                      <span className="font-bold text-[#228B2E]">
+                        {t("notif.enabledBrowser")}
+                      </span>
+                    ) : (
+                      <>
+                        <span className="font-medium text-[#5A625B]">
+                          {t("notif.enableBrowser")}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (
+                              typeof window !== "undefined" &&
+                              "Notification" in window
+                            ) {
+                              void Notification.requestPermission().then(
+                                (perm) => {
+                                  setBrowserNotifPerm(perm);
+                                },
+                              );
+                            }
+                          }}
+                          className="rounded-full bg-[#181A18] px-3 py-1 text-[11px] font-extrabold text-[#6CE052]"
+                        >
+                          {locale === "en" ? "Enable" : "เปิดใช้งาน"}
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
+
+              {/* Notification Feed */}
+              <div className="flex-1 space-y-2 overflow-y-auto p-4">
+                {notifEvents.length === 0 ? (
+                  <div className="py-10 text-center text-xs font-medium text-[#6B7280]">
+                    {t("notif.empty")}
+                  </div>
+                ) : (
+                  notifEvents.map((ev) => {
+                    const isUnread = !readNotifSet.has(ev.id);
+                    const iconEmoji =
+                      ev.kind === "PAID"
+                        ? "🎉"
+                        : ev.kind === "PENDING_VERIFY"
+                          ? "⏳"
+                          : "✅";
+                    const messageText =
+                      ev.kind === "PAID"
+                        ? t("notif.paidToast", {
+                            name: ev.actorName,
+                            amount: formatThb(ev.amountSatang),
+                            title: ev.billTitle,
+                          })
+                        : ev.kind === "PENDING_VERIFY"
+                          ? t("notif.pendingToast", {
+                              name: ev.actorName,
+                              amount: formatThb(ev.amountSatang),
+                              title: ev.billTitle,
+                            })
+                          : t("notif.yourSharePaid", {
+                              amount: formatThb(ev.amountSatang),
+                              title: ev.billTitle,
+                            });
+
+                    return (
+                      <button
+                        key={ev.id}
+                        type="button"
+                        onClick={() => {
+                          markNotifRead(ev.id);
+                          setNotifDrawerOpen(false);
+                          setActiveTab("bills");
+                          setDirFilter("ALL");
+                          setHighlightedBillId(ev.billId);
+                          setTimeout(() => {
+                            const el = document.querySelector(
+                              `[data-bill-id="${ev.billId}"]`,
+                            );
+                            if (el) {
+                              el.scrollIntoView({
+                                behavior: "smooth",
+                                block: "center",
+                              });
+                            }
+                          }, 80);
+                          setTimeout(() => {
+                            setHighlightedBillId((prev) =>
+                              prev === ev.billId ? null : prev,
+                            );
+                          }, 2200);
+                        }}
+                        className={`flex w-full items-start gap-3 rounded-2xl border p-3 text-left transition ${
+                          isUnread
+                            ? "border-[#6CE052]/60 bg-[#EAF9E6]/45"
+                            : "border-[#E5E8E5] bg-white hover:bg-[#F6F7F6]"
+                        }`}
+                      >
+                        <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white text-sm shadow-2xs ring-1 ring-[#E5E8E5]">
+                          {iconEmoji}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-start justify-between gap-2">
+                            <p className="text-xs font-bold leading-snug text-[#141615]">
+                              {messageText}
+                            </p>
+                            {isUnread && (
+                              <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-[#2EA63A]" />
+                            )}
+                          </div>
+                          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                            <span className="rounded-full bg-[#EAF9E6] px-2 py-0.5 text-[10px] font-extrabold text-[#228B2E]">
+                              {formatThb(ev.amountSatang)}
+                            </span>
+                            {(ev.bankName || ev.transRef) && (
+                              <span className="truncate rounded-full bg-[#F6F7F6] px-2 py-0.5 text-[10px] font-medium text-[#5A625B]">
+                                {[ev.bankName, ev.transRef]
+                                  .filter(Boolean)
+                                  .join(" • ")}
+                              </span>
+                            )}
+                            <span className="ml-auto text-[10px] text-[#6B7280]">
+                              {formatRelativeNotifTime(
+                                ev.timestamp,
+                                locale,
+                                t("notif.justNow"),
+                              )}
+                            </span>
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
     </TinoAppFrame>
   );
 }

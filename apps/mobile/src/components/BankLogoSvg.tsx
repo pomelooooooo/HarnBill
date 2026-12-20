@@ -15,9 +15,11 @@ import {
 } from 'lucide-react-native';
 import type {
   BillCategoryId,
+  ChannelLogoCode,
   RecurringServiceId,
   ThaiBankCode,
 } from '@harnbill/core';
+import { isThaiBankCode } from '@harnbill/core';
 
 const BANK_LOGOS: Record<ThaiBankCode, ImageSourcePropType> = {
   KBANK: require('../../assets/logos/kbank.png'),
@@ -40,9 +42,12 @@ export function BankLogoSvg({
   code,
   size = 38,
 }: {
-  code: ThaiBankCode;
+  code: ChannelLogoCode;
   size?: number;
 }) {
+  if (code === 'PROMPTPAY' || !isThaiBankCode(code)) {
+    return <PromptPayLogoImage size={size} />;
+  }
   const radius = Math.round(size * 0.26);
   return (
     <Image

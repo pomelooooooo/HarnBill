@@ -1,9 +1,11 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   FlatList,
+  Modal,
   Pressable,
   RefreshControl,
+  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -12,6 +14,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import {
+  Bell,
+  CheckCircle2,
+  Clock,
   Copy,
   Eye,
   EyeOff,
@@ -42,6 +47,18 @@ import { TINO_COLORS } from '@/theme/tino';
 
 type FilterMode = 'ALL' | 'OWED' | 'OWING';
 
+interface PaymentNotification {
+  id: string;
+  billId: string;
+  billTitle: string;
+  shareName: string;
+  amountSatang: number;
+  status: 'PAID' | 'PENDING_VERIFY';
+  paidAt: string;
+  slipBankName?: string;
+  slipTransRef?: string;
+}
+
 function getAvatarInitial(name: string): string {
   return Array.from(name.trim())[0]?.toUpperCase() ?? '?';
 }
@@ -57,31 +74,121 @@ export default function BillsIndexScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [hideBalance, setHideBalance] = useState(false);
   const [toast, setToast] = useState<ToastNotice | null>(null);
+  const [paymentToastText, setPaymentToastText] = useState<string | null>(null);
   const [qrOpen, setQrOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [readNotifIds, setReadNotifIds] = useState<Record<string, true>>({});
   const [pinMode, setPinMode] = useState<'setup' | 'unlock' | null>(null);
+  const prevBillsRef = useRef<BillRecord[] | null>(null);
 
-  const loadData = useCallback(async () => {
-    const u = getCurrentUser();
-    if (!u) {
-      router.replace('/login');
-      return;
-    }
-    setUser(u);
-    setToast(getLatestToast());
-    setRefreshing(true);
-    try {
-      const data = await getActiveBills();
-      setBills(data);
-    } finally {
-      setRefreshing(false);
-    }
-  }, [router]);
+  const detectNewPayments = useCallback(
+    (prev: BillRecord[], next: BillRecord[], currentUid: string) => {
+      const prevStatusByShareKey = new Map<string, string>();
+      for (const b of prev) {
+        for (const s of b.shares) {
+          prevStatusByShareKey.set(`${b.id}:${s.id}`, s.status);
+        }
+      }
+
+      for (const b of next) {
+        if (b.ownerUserId !== currentUid) continue;
+        for (const s of b.shares) {
+          if (s.userId === currentUid) continue;
+          const prevStatus = prevStatusByShareKey.get(`${b.id}:${s.id}`);
+          if (
+            (s.status === 'PAID' || s.status === 'PENDING_VERIFY') &&
+            prevStatus !== s.status
+          ) {
+            const msg =
+              s.status === 'PAID'
+                ? `🎉 ${s.name} โอนเงิน ${formatThb(s.amountSatang)} เข้าบิล '${b.title}' สำเร็จแล้ว!`
+                : `⏳ ${s.name} แนบสลิป ${formatThb(s.amountSatang)} ในบิล '${b.title}' (รอตรวจสอบ)`;
+            setPaymentToastText(msg);
+            return;
+          }
+        }
+      }
+    },
+    [],
+  );
+
+  const loadData = useCallback(
+    async (silent = false) => {
+      const u = getCurrentUser();
+      if (!u) {
+        router.replace('/login');
+        return;
+      }
+      setUser(u);
+      if (!silent) {
+        setToast(getLatestToast());
+        setRefreshing(true);
+      }
+      try {
+        const data = await getActiveBills();
+        if (prevBillsRef.current) {
+          detectNewPayments(prevBillsRef.current, data, u.id);
+        }
+        prevBillsRef.current = data;
+        setBills(data);
+      } finally {
+        if (!silent) {
+          setRefreshing(false);
+        }
+      }
+    },
+    [detectNewPayments, router],
+  );
 
   useFocusEffect(
     useCallback(() => {
       void loadData();
+      const interval = setInterval(() => {
+        void loadData(true);
+      }, 15000);
+      return () => clearInterval(interval);
     }, [loadData]),
   );
+
+  const paymentNotifications = useMemo<PaymentNotification[]>(() => {
+    if (!user) return [];
+    const list: PaymentNotification[] = [];
+    for (const bill of bills) {
+      if (bill.ownerUserId !== user.id) continue;
+      for (const share of bill.shares) {
+        if (share.userId === user.id) continue;
+        if (share.status === 'PAID' || share.status === 'PENDING_VERIFY') {
+          list.push({
+            id: `${bill.id}:${share.id}:${share.status}`,
+            billId: bill.id,
+            billTitle: bill.title,
+            shareName: share.name,
+            amountSatang: share.amountSatang,
+            status: share.status,
+            paidAt: share.paidAt ?? bill.createdAt,
+            slipBankName: share.slipBankName,
+            slipTransRef: share.slipTransRef,
+          });
+        }
+      }
+    }
+    return list.sort(
+      (a, b) => Date.parse(b.paidAt) - Date.parse(a.paidAt),
+    );
+  }, [bills, user]);
+
+  const unreadCount = useMemo(
+    () => paymentNotifications.filter((n) => !readNotifIds[n.id]).length,
+    [paymentNotifications, readNotifIds],
+  );
+
+  const markAllRead = () => {
+    const next: Record<string, true> = { ...readNotifIds };
+    for (const n of paymentNotifications) {
+      next[n.id] = true;
+    }
+    setReadNotifIds(next);
+  };
 
   const handleOpenLock = async () => {
     if (!user) return;
@@ -174,6 +281,20 @@ export default function BillsIndexScreen() {
           <View style={styles.headerActions}>
             <LocalePill dark />
             <Pressable
+              onPress={() => setNotifOpen(true)}
+              style={styles.iconBtn}
+              accessibilityLabel="Notifications"
+            >
+              <Bell size={17} color="#FFFFFF" />
+              {unreadCount > 0 && (
+                <View style={styles.notifBadge}>
+                  <Text style={styles.notifBadgeText}>
+                    {unreadCount > 9 ? '9+' : unreadCount}
+                  </Text>
+                </View>
+              )}
+            </Pressable>
+            <Pressable
               onPress={() => setQrOpen(true)}
               style={styles.iconBtn}
               accessibilityLabel="Friend QR"
@@ -231,45 +352,6 @@ export default function BillsIndexScreen() {
           </View>
         </View>
       </View>
-
-      {/* Rich Alert Toast */}
-      {toast && (
-        <View
-          style={[
-            styles.toastBanner,
-            toast.kind === 'deleted'
-              ? styles.toastDeleted
-              : styles.toastSuccess,
-          ]}
-        >
-          <View style={{ flex: 1 }}>
-            <Text style={styles.toastText}>
-              {t(toast.messageKey, toast.params)}
-            </Text>
-          </View>
-          {toast.shareUrl && (
-            <Pressable
-              onPress={async () => {
-                await Clipboard.setStringAsync(toast.shareUrl!);
-                Alert.alert(t('toast.linkCopied'));
-              }}
-              style={styles.toastCopyBtn}
-            >
-              <Copy size={13} color={TINO_COLORS.dark} />
-              <Text style={styles.toastCopyText}>{t('toast.copyLink')}</Text>
-            </Pressable>
-          )}
-          <Pressable
-            onPress={() => {
-              clearLatestToast();
-              setToast(null);
-            }}
-            style={styles.toastCloseBtn}
-          >
-            <X size={15} color="#FFFFFF" />
-          </Pressable>
-        </View>
-      )}
 
       {/* 2 White Stat Cards */}
       <View style={styles.summaryRow}>
@@ -415,6 +497,101 @@ export default function BillsIndexScreen() {
         }}
       />
 
+      <Modal
+        visible={notifOpen}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setNotifOpen(false)}
+      >
+        <View
+          style={[
+            styles.notifBackdrop,
+            { paddingTop: Math.max(insets.top, 16) },
+          ]}
+        >
+          <View style={styles.notifSheet}>
+            <View style={styles.notifHeader}>
+              <Text style={styles.notifTitle}>การแจ้งเตือนการรับเงิน</Text>
+              <View style={styles.notifHeaderActions}>
+                {unreadCount > 0 && (
+                  <Pressable onPress={markAllRead} style={styles.markReadBtn}>
+                    <Text style={styles.markReadText}>อ่านทั้งหมด</Text>
+                  </Pressable>
+                )}
+                <Pressable
+                  onPress={() => setNotifOpen(false)}
+                  style={styles.notifCloseBtn}
+                >
+                  <X size={18} color="#475569" />
+                </Pressable>
+              </View>
+            </View>
+
+            <ScrollView contentContainerStyle={styles.notifList}>
+              {paymentNotifications.length === 0 ? (
+                <View style={styles.notifEmpty}>
+                  <Bell size={28} color="#94A3B8" />
+                  <Text style={styles.notifEmptyText}>
+                    ยังไม่มีรายการโอนเงินเข้ามา
+                  </Text>
+                </View>
+              ) : (
+                paymentNotifications.map((ev) => {
+                  const isUnread = !readNotifIds[ev.id];
+                  const isPaid = ev.status === 'PAID';
+                  return (
+                    <Pressable
+                      key={ev.id}
+                      onPress={() => {
+                        setReadNotifIds((prev) => ({ ...prev, [ev.id]: true }));
+                        setNotifOpen(false);
+                        router.push(`/bill/${ev.billId}`);
+                      }}
+                      style={[
+                        styles.notifRow,
+                        isUnread && styles.notifRowUnread,
+                      ]}
+                    >
+                      <View
+                        style={[
+                          styles.notifIconWrap,
+                          {
+                            backgroundColor: isPaid ? '#DCFCE7' : '#FEF3C7',
+                          },
+                        ]}
+                      >
+                        {isPaid ? (
+                          <CheckCircle2 size={18} color="#15803D" />
+                        ) : (
+                          <Clock size={18} color="#B45309" />
+                        )}
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.notifMsg}>
+                          {isPaid
+                            ? `🎉 ${ev.shareName} โอนเงิน ${formatThb(ev.amountSatang)} เข้าบิล '${ev.billTitle}' สำเร็จแล้ว!`
+                            : `⏳ ${ev.shareName} แนบสลิป ${formatThb(ev.amountSatang)} ในบิล '${ev.billTitle}' (รอตรวจสอบ)`}
+                        </Text>
+                        <Text style={styles.notifSub}>
+                          {ev.slipBankName ? `${ev.slipBankName} • ` : ''}
+                          {new Date(ev.paidAt).toLocaleString('th-TH', {
+                            month: 'short',
+                            day: 'numeric',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </Text>
+                      </View>
+                      {isUnread && <View style={styles.unreadDot} />}
+                    </Pressable>
+                  );
+                })
+              )}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
       {user && (
         <>
           <FriendQrModal
@@ -433,6 +610,47 @@ export default function BillsIndexScreen() {
             onClose={() => setPinMode(null)}
           />
         </>
+      )}
+
+      {/* Topmost Floating Notification Banner */}
+      {(paymentToastText || toast) && (
+        <View
+          style={[
+            styles.toastBanner,
+            { top: Math.max(insets.top, 12) + 8 },
+            !paymentToastText && toast?.kind === 'deleted'
+              ? styles.toastDeleted
+              : styles.toastSuccess,
+          ]}
+        >
+          <View style={{ flex: 1 }}>
+            <Text style={styles.toastText}>
+              {paymentToastText ?? t(toast!.messageKey, toast?.params)}
+            </Text>
+          </View>
+          {!paymentToastText && toast?.shareUrl && (
+            <Pressable
+              onPress={async () => {
+                await Clipboard.setStringAsync(toast.shareUrl!);
+                Alert.alert(t('toast.linkCopied'));
+              }}
+              style={styles.toastCopyBtn}
+            >
+              <Copy size={13} color={TINO_COLORS.dark} />
+              <Text style={styles.toastCopyText}>{t('toast.copyLink')}</Text>
+            </Pressable>
+          )}
+          <Pressable
+            onPress={() => {
+              setPaymentToastText(null);
+              clearLatestToast();
+              setToast(null);
+            }}
+            style={styles.toastCloseBtn}
+          >
+            <X size={15} color="#FFFFFF" />
+          </Pressable>
+        </View>
       )}
     </View>
   );
@@ -496,6 +714,123 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255,255,255,0.1)',
     alignItems: 'center',
     justifyContent: 'center',
+    position: 'relative',
+  },
+  notifBadge: {
+    position: 'absolute',
+    top: -3,
+    right: -3,
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: '#EF4444',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 3,
+    borderWidth: 1.5,
+    borderColor: TINO_COLORS.dark,
+  },
+  notifBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 9,
+    fontWeight: '900',
+  },
+  notifBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15,23,42,0.55)',
+    justifyContent: 'flex-end',
+  },
+  notifSheet: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    maxHeight: '75%',
+    paddingBottom: 28,
+  },
+  notifHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 18,
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+  },
+  notifTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: TINO_COLORS.textPrimary,
+  },
+  notifHeaderActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  markReadBtn: {
+    backgroundColor: TINO_COLORS.mint,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  markReadText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: TINO_COLORS.greenEnd,
+  },
+  notifCloseBtn: {
+    padding: 4,
+  },
+  notifList: {
+    padding: 16,
+    gap: 10,
+  },
+  notifEmpty: {
+    paddingVertical: 40,
+    alignItems: 'center',
+    gap: 8,
+  },
+  notifEmptyText: {
+    fontSize: 13,
+    color: '#64748B',
+    fontWeight: '600',
+  },
+  notifRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    padding: 12,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    backgroundColor: '#FFFFFF',
+  },
+  notifRowUnread: {
+    backgroundColor: '#F0FDF4',
+    borderColor: '#BBF7D0',
+  },
+  notifIconWrap: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  notifMsg: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: TINO_COLORS.textPrimary,
+    lineHeight: 18,
+  },
+  notifSub: {
+    fontSize: 11,
+    color: '#64748B',
+    marginTop: 3,
+  },
+  unreadDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: TINO_COLORS.greenEnd,
   },
   heroTopRow: {
     flexDirection: 'row',
@@ -571,7 +906,15 @@ const styles = StyleSheet.create({
     color: TINO_COLORS.dark,
   },
   toastBanner: {
-    marginHorizontal: 16,
+    position: 'absolute',
+    left: 16,
+    right: 16,
+    zIndex: 9999,
+    elevation: 20,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.22,
+    shadowRadius: 12,
     borderRadius: 16,
     padding: 12,
     flexDirection: 'row',

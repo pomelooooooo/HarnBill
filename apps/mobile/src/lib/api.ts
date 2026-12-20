@@ -7,6 +7,7 @@ import {
   type AuthProvider,
   type BillItemInput,
   type BillParticipantInput,
+  type ChannelLogoCode,
   type FriendRecord,
   type PromptPayTargetType,
   type RecurringOneTimeItemInput,
@@ -25,7 +26,7 @@ export interface PaymentChannel {
   target: string;
   targetType: PromptPayTargetType;
   payeeName: string;
-  bankCode: ThaiBankCode;
+  bankCode: ChannelLogoCode;
   isDefault: boolean;
 }
 
@@ -36,6 +37,7 @@ export interface BillShareRecord {
   name: string;
   amountSatang: number;
   status: ShareStatus;
+  paidAt?: string;
   payToken: string;
   slipTransRef?: string;
   slipBankName?: string;
@@ -50,7 +52,7 @@ export interface BillRecord {
   totalSatang: number;
   promptPayTarget: string;
   payeeName: string;
-  bankCode: ThaiBankCode;
+  bankCode: ChannelLogoCode;
   createdAt: string;
   direction: 'OWED' | 'OWING';
   shares: BillShareRecord[];
@@ -62,7 +64,7 @@ export interface RecurringRuleRecord {
   ownerUserId?: string;
   title: string;
   serviceId?: RecurringServiceId;
-  bankCode: ThaiBankCode;
+  bankCode: ChannelLogoCode;
   ruleType: 'FIXED' | 'VARIABLE';
   amountSatang: number;
   dayOfMonth: number;
@@ -88,7 +90,7 @@ export interface CreateBillPayload {
   mode: SplitMode;
   promptPayTarget: string;
   payeeName: string;
-  bankCode: ThaiBankCode;
+  bankCode: ChannelLogoCode;
   participants: BillParticipantInput[];
   totalSatang?: number;
   items?: BillItemInput[];
@@ -508,6 +510,7 @@ let demoBills: BillRecord[] = [
         name: 'มิ้นท์',
         amountSatang: 46000,
         status: 'PAID',
+        paidAt: '2026-12-14T10:15:00.000Z',
         payToken: 'demo-shabu-mint',
         slipTransRef: '2026121400019283',
         slipBankName: 'SCB EASY',
@@ -538,6 +541,7 @@ let demoBills: BillRecord[] = [
         name: 'นัท (Host)',
         amountSatang: 46000,
         status: 'PAID',
+        paidAt: '2026-12-14T09:30:00.000Z',
         payToken: 'demo-shabu-nut',
       },
     ],
@@ -571,6 +575,7 @@ let demoBills: BillRecord[] = [
         name: 'บอส (Host)',
         amountSatang: 14500,
         status: 'PAID',
+        paidAt: '2026-12-13T14:15:00.000Z',
         payToken: 'demo-coffee-boss',
       },
     ],
@@ -595,6 +600,7 @@ let demoBills: BillRecord[] = [
         name: 'นัท',
         amountSatang: 32000,
         status: 'PAID',
+        paidAt: '2026-11-28T19:00:00.000Z',
         payToken: 'demo-pz-nut',
       },
       {
@@ -604,6 +610,7 @@ let demoBills: BillRecord[] = [
         name: 'มิ้นท์',
         amountSatang: 32000,
         status: 'PAID',
+        paidAt: '2026-11-28T20:10:00.000Z',
         payToken: 'demo-pz-mint',
         slipTransRef: '2026112800088112',
         slipBankName: 'SCB EASY',
@@ -615,6 +622,7 @@ let demoBills: BillRecord[] = [
         name: 'บอส',
         amountSatang: 32000,
         status: 'PAID',
+        paidAt: '2026-11-28T20:15:00.000Z',
         payToken: 'demo-pz-boss',
         slipTransRef: '2026112800088445',
         slipBankName: 'Krungthai NEXT',
@@ -754,6 +762,18 @@ async function fetchWithTimeout(
   }
 }
 
+function normalizeBillRecord(bill: BillRecord): BillRecord {
+  return {
+    ...bill,
+    shares: Array.isArray(bill.shares)
+      ? bill.shares.map((s) => ({
+          ...s,
+          paidAt: s.paidAt,
+        }))
+      : [],
+  };
+}
+
 export async function getBills(): Promise<BillRecord[]> {
   if (API_BASE_URL) {
     try {
@@ -761,7 +781,7 @@ export async function getBills(): Promise<BillRecord[]> {
       if (res.ok) {
         const data = (await res.json()) as { bills?: BillRecord[] };
         if (Array.isArray(data.bills) && data.bills.length > 0) {
-          return data.bills;
+          return data.bills.map(normalizeBillRecord);
         }
       }
     } catch {
@@ -788,7 +808,10 @@ export async function getBillById(id: string): Promise<BillRecord | null> {
       if (res.ok) {
         const data = (await res.json()) as { bill?: BillRecord };
         if (data.bill) {
-          return computeBillDirectionForUser(data.bill, getCurrentUser());
+          return computeBillDirectionForUser(
+            normalizeBillRecord(data.bill),
+            getCurrentUser(),
+          );
         }
       }
     } catch {
@@ -813,14 +836,15 @@ export async function createBill(payload: CreateBillPayload): Promise<BillRecord
       if (res.ok) {
         const data = (await res.json()) as { bill?: BillRecord };
         if (data.bill) {
-          demoBills = [data.bill, ...demoBills];
+          const normalized = normalizeBillRecord(data.bill);
+          demoBills = [normalized, ...demoBills];
           pushToast({
             kind: 'created',
             messageKey: 'toast.billCreated',
-            params: { title: data.bill.title },
-            shareUrl: `${getWebBaseUrl()}/p/${data.bill.shares[0]?.payToken ?? data.bill.id}`,
+            params: { title: normalized.title },
+            shareUrl: `${getWebBaseUrl()}/p/${normalized.shares[0]?.payToken ?? normalized.id}`,
           });
-          return data.bill;
+          return normalized;
         }
       }
     } catch {
@@ -839,15 +863,19 @@ export async function createBill(payload: CreateBillPayload): Promise<BillRecord
   });
 
   const billId = `bill-${Date.now()}`;
+  const nowIso = new Date().toISOString();
   const shares: BillShareRecord[] = split.shares.map((s, idx) => {
     const matchedDemo = demoUsers.find((du) => s.name.includes(du.displayName));
+    const shareUserId = idx === 0 ? ownerId : matchedDemo?.id;
+    const isOwnerShare = shareUserId === ownerId;
     return {
       id: `${billId}-s-${idx + 1}`,
       participantId: s.participantId,
-      userId: idx === 0 ? ownerId : matchedDemo?.id,
+      userId: shareUserId,
       name: s.name,
       amountSatang: s.totalSatang,
-      status: idx === 0 ? 'PAID' : 'UNPAID',
+      status: isOwnerShare ? 'PAID' : 'UNPAID',
+      paidAt: isOwnerShare ? nowIso : undefined,
       payToken: `${billId}-${s.participantId}`,
     };
   });
@@ -926,8 +954,9 @@ export async function markSharePaid(
       if (res.ok) {
         const data = (await res.json()) as { bill?: BillRecord };
         if (data.bill) {
-          demoBills = demoBills.map((b) => (b.id === billId ? data.bill! : b));
-          return data.bill;
+          const normalized = normalizeBillRecord(data.bill);
+          demoBills = demoBills.map((b) => (b.id === billId ? normalized : b));
+          return normalized;
         }
       }
     } catch {
@@ -936,6 +965,7 @@ export async function markSharePaid(
   }
 
   let becameSettledTitle: string | null = null;
+  const nowIso = new Date().toISOString();
   demoBills = demoBills.map((bill) => {
     if (bill.id !== billId) return bill;
     const nextShares = bill.shares.map((s) =>
@@ -943,6 +973,7 @@ export async function markSharePaid(
         ? {
             ...s,
             status: 'PAID' as const,
+            paidAt: s.paidAt ?? nowIso,
             slipTransRef:
               s.slipTransRef ?? `HB${Date.now().toString().slice(-8)}`,
           }
@@ -1026,7 +1057,7 @@ export function addPaymentChannel(input: {
   label: string;
   target: string;
   payeeName: string;
-  bankCode: ThaiBankCode;
+  bankCode: ChannelLogoCode;
 }): PaymentChannel {
   const cleanDigits = input.target.replace(/\D/g, '');
   const targetType = detectPromptPayTargetType(cleanDigits);
@@ -1082,7 +1113,7 @@ export function getRecurringRules(): RecurringRuleRecord[] {
 export function createRecurringRule(input: {
   title: string;
   serviceId?: RecurringServiceId;
-  bankCode?: ThaiBankCode;
+  bankCode?: ChannelLogoCode;
   ruleType: 'FIXED' | 'VARIABLE';
   amountSatang: number;
   dayOfMonth: number;

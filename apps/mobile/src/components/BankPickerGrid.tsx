@@ -1,27 +1,57 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Check } from 'lucide-react-native';
-import { THAI_BANKS, type ThaiBankCode } from '@harnbill/core';
-import { BankLogoSvg } from '@/components/BankLogoSvg';
+import {
+  THAI_BANKS,
+  type ChannelLogoCode,
+  type ThaiBankCode,
+} from '@harnbill/core';
+import { BankLogoSvg, PromptPayLogoImage } from '@/components/BankLogoSvg';
 
-interface BankPickerGridProps {
-  value: ThaiBankCode;
-  onChange: (code: ThaiBankCode) => void;
+interface BankPickerGridProps<T extends ChannelLogoCode = ThaiBankCode> {
+  value: T;
+  onChange: (code: T) => void;
   logoSize?: number;
+  includePromptPay?: boolean;
 }
 
-export function BankPickerGrid({
+export function BankPickerGrid<T extends ChannelLogoCode = ThaiBankCode>({
   value,
   onChange,
   logoSize = 36,
-}: BankPickerGridProps) {
+  includePromptPay = false,
+}: BankPickerGridProps<T>) {
   return (
     <View style={styles.grid}>
+      {includePromptPay && (
+        <Pressable
+          key="PROMPTPAY"
+          onPress={() => onChange('PROMPTPAY' as T)}
+          style={[
+            styles.tile,
+            value === 'PROMPTPAY' && {
+              borderColor: '#003D6B',
+              borderWidth: 2,
+              backgroundColor: '#F8FAFC',
+            },
+          ]}
+        >
+          {value === 'PROMPTPAY' && (
+            <View style={[styles.checkBadge, { backgroundColor: '#003D6B' }]}>
+              <Check size={10} color="#FFFFFF" strokeWidth={3} />
+            </View>
+          )}
+          <PromptPayLogoImage size={logoSize} />
+          <Text style={styles.label} numberOfLines={1}>
+            PromptPay
+          </Text>
+        </Pressable>
+      )}
       {THAI_BANKS.map((bank) => {
         const selected = bank.code === value;
         return (
           <Pressable
             key={bank.code}
-            onPress={() => onChange(bank.code)}
+            onPress={() => onChange(bank.code as T)}
             style={[
               styles.tile,
               selected && {

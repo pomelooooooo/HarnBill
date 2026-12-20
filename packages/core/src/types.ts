@@ -15,6 +15,8 @@ export type ThaiBankCode =
 
 export type BankCode = ThaiBankCode;
 
+export type ChannelLogoCode = ThaiBankCode | 'PROMPTPAY';
+
 export type AuthProvider = 'email' | 'google' | 'line' | 'facebook';
 
 export type AppLocale = 'th' | 'en';

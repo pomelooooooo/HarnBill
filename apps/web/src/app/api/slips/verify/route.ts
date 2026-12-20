@@ -33,6 +33,23 @@ export async function POST(req: NextRequest) {
       actorUserId: currentUser?.id,
     });
 
+    if (result.status === 403) {
+      return NextResponse.json(
+        {
+          error:
+            result.error ?? "เจ้าของบิลไม่สามารถโอนเงินเข้าบิลของตัวเองได้",
+        },
+        { status: 403 },
+      );
+    }
+
+    if (!result.verification) {
+      return NextResponse.json(
+        { error: result.error ?? "Slip verification failed" },
+        { status: result.status ?? 400 },
+      );
+    }
+
     const statusCode =
       result.verification.status === "DUPLICATE_REJECTED" ? 409 : 200;
 

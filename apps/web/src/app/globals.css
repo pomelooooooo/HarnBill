@@ -70,3 +70,13 @@
     padding-top: 1.5rem;
   }
 }
+
+.tino-toast-safe-top {
+  top: calc(env(safe-area-inset-top, 0px) + 3.25rem);
+}
+
+@media (min-width: 768px) {
+  .tino-toast-safe-top {
+    top: 1.25rem;
+  }
+}

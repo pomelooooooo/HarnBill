@@ -3,11 +3,13 @@ import {
   calculateRecurringMonthlyBill,
   calculateSplit,
   detectPromptPayTargetType,
+  isThaiBankCode,
   isValidPromptPayTarget,
   normalizePromptPayTarget,
   parseBotSlipQr,
   type BillItemInput,
   type BillParticipantInput,
+  type ChannelLogoCode,
   type FriendRecord,
   type InviteBillShareOption,
   type InviteInfo,
@@ -53,6 +55,22 @@ function mapDbChannelType(target: string): string {
   }
 }
 
+function resolveChannelLogoCode(
+  row: Record<string, unknown> | undefined,
+): ChannelLogoCode {
+  if (!row) return "KBANK";
+  if (row.bank_code && isThaiBankCode(String(row.bank_code))) {
+    return String(row.bank_code) as ThaiBankCode;
+  }
+  if (
+    !row.bank_code &&
+    String(row.channel_type ?? "").startsWith("PROMPTPAY")
+  ) {
+    return "PROMPTPAY";
+  }
+  return "KBANK";
+}
+
 function mapDbShareStatusToTs(status: string): ShareStatus {
   if (status === "PAID" || status === "WAIVED") return "PAID";
   if (status === "PENDING_REVIEW") return "PENDING_VERIFY";
@@ -78,7 +96,7 @@ function mapDbChannelRow(row: Record<string, unknown>): PaymentChannelRecord {
     label: String(row.label ?? "พร้อมเพย์"),
     target: String(row.target_value ?? ""),
     payeeName: String(row.account_name ?? ""),
-    bankCode: (row.bank_code as ThaiBankCode) || "KBANK",
+    bankCode: resolveChannelLogoCode(row),
     isDefault: Boolean(row.is_default),
   };
 }
@@ -111,11 +129,13 @@ export async function sbUpsertChannel(input: {
   label: string;
   target: string;
   payeeName: string;
-  bankCode: ThaiBankCode;
+  bankCode: ChannelLogoCode;
   isDefault: boolean;
 }): Promise<PaymentChannelRecord> {
   const sb = getSupabaseAdmin()!;
   const cleanTarget = normalizePromptPayTarget(input.target);
+  const persistedBankCode =
+    input.bankCode === "PROMPTPAY" ? null : input.bankCode;
 
   if (input.isDefault) {
     await sb
@@ -138,7 +158,7 @@ export async function sbUpsertChannel(input: {
         label: input.label,
         channel_type: mapDbChannelType(cleanTarget),
         target_value: cleanTarget,
-        bank_code: input.bankCode,
+        bank_code: persistedBankCode,
         account_name: input.payeeName,
         is_default: shouldDefault,
       })
@@ -156,7 +176,7 @@ export async function sbUpsertChannel(input: {
       label: input.label,
       channel_type: mapDbChannelType(cleanTarget),
       target_value: cleanTarget,
-      bank_code: input.bankCode,
+      bank_code: persistedBankCode,
       account_name: input.payeeName,
       is_default: shouldDefault,
     })
@@ -401,7 +421,7 @@ async function hydrateBills(
       paymentChannelId: String(b.payment_channel_id ?? ch?.id ?? ""),
       promptPayTarget: String(ch?.target_value ?? ""),
       payeeName: String(ch?.account_name ?? ownerMap.get(ownerId) ?? "Host"),
-      bankCode: (ch?.bank_code as ThaiBankCode) || "KBANK",
+      bankCode: resolveChannelLogoCode(ch),
       bankAccountNo:
         ch &&
         (String(ch.channel_type ?? "") === "BANK_ACCOUNT" ||
@@ -556,19 +576,22 @@ export async function sbCreateBill(
     }
   }
 
+  const now = new Date().toISOString();
   const sharesPayload = splitResult.shares.map((s) => {
     const cleanName = s.name.trim().toLowerCase();
     const matchedUserId =
       inputUserIdByParticipantId.get(s.participantId) ??
       friendByName.get(cleanName) ??
       null;
+    const isOwnerShare = Boolean(matchedUserId && matchedUserId === ownerId);
     return {
       bill_id: billId,
       user_id: matchedUserId,
       member_name: s.name,
       amount_satang: s.totalSatang,
-      paid_satang: 0,
-      status: "UNPAID",
+      paid_satang: isOwnerShare ? s.totalSatang : 0,
+      status: isOwnerShare ? "PAID" : "UNPAID",
+      paid_at: isOwnerShare ? now : null,
       guest_token_hash: randomToken(8),
     };
   });
@@ -974,9 +997,11 @@ export async function sbVerifySlipForShare(params: {
   amountSatang?: number;
   actorUserId?: string;
 }): Promise<{
-  verification: SlipVerificationRecord;
+  verification: SlipVerificationRecord | null;
   bill: BillRecord | null;
   share: BillShareRecord | null;
+  status?: number;
+  error?: string;
 }> {
   const sb = getSupabaseAdmin()!;
   const { data: shareRow } = await sb
@@ -990,6 +1015,27 @@ export async function sbVerifySlipForShare(params: {
   }
 
   const billId = String(shareRow.bill_id);
+
+  const { data: billRow } = await sb
+    .from("bills")
+    .select("owner_id")
+    .eq("id", billId)
+    .maybeSingle();
+
+  if (
+    params.actorUserId &&
+    billRow &&
+    String(billRow.owner_id) === params.actorUserId
+  ) {
+    return {
+      verification: null,
+      bill: null,
+      share: null,
+      status: 403,
+      error: "เจ้าของบิลไม่สามารถอัปโหลดสลิปเพื่อโอนเงินเข้าบิลของตัวเองได้",
+    };
+  }
+
   const now = new Date().toISOString();
   const rawQr = params.qrPayload?.trim() ?? "";
 
@@ -997,13 +1043,12 @@ export async function sbVerifySlipForShare(params: {
   if (params.actorUserId && isUuid(params.actorUserId)) {
     linkedUserId = params.actorUserId;
     if (!shareRow.user_id) {
-      const [{ data: billOwnerRow }, { data: siblingShares }] =
-        await Promise.all([
-          sb.from("bills").select("owner_id").eq("id", billId).maybeSingle(),
-          sb.from("bill_shares").select("id, user_id").eq("bill_id", billId),
-        ]);
+      const { data: siblingShares } = await sb
+        .from("bill_shares")
+        .select("id, user_id")
+        .eq("bill_id", billId);
       const isOwner =
-        billOwnerRow && String(billOwnerRow.owner_id) === params.actorUserId;
+        billRow && String(billRow.owner_id) === params.actorUserId;
       const alreadyOnOtherShare = (siblingShares ?? []).some(
         (s) =>
           s.user_id &&
@@ -1765,10 +1810,12 @@ export async function sbRecordWebhookPayment(params: {
 // Recurring Rules (Multi-Item Monthly Bundles)
 // ============================================================================
 
-function parseMetaFromDescription(raw?: unknown): { bankCode?: ThaiBankCode } {
+function parseMetaFromDescription(raw?: unknown): {
+  bankCode?: ChannelLogoCode;
+} {
   if (typeof raw !== "string" || !raw.startsWith("{")) return {};
   try {
-    const parsed = JSON.parse(raw) as { bankCode?: ThaiBankCode };
+    const parsed = JSON.parse(raw) as { bankCode?: ChannelLogoCode };
     return parsed ?? {};
   } catch {
     return {};

@@ -18,7 +18,9 @@ export interface OneTapPayOptions {
 
 export interface OneTapPayResult {
   savedToPhotos: boolean;
+  photosPermissionDenied?: boolean;
   copiedText: string;
+  copiedTarget?: string;
   openedBankApp: boolean;
   scanGuideTh: string;
 }
@@ -39,6 +41,7 @@ export async function executeOneTapPay(
   const target = buildBankLaunchTarget(bankCode, platform);
 
   let savedToPhotos = false;
+  let photosPermissionDenied = false;
 
   // 1 & 2. Capture QR view and save to Photos
   if (qrViewRef.current) {
@@ -53,6 +56,8 @@ export async function executeOneTapPay(
       if (permission.granted) {
         await MediaLibrary.saveToLibraryAsync(uri);
         savedToPhotos = true;
+      } else {
+        photosPermissionDenied = true;
       }
     } catch {
       // Non-fatal: continue to copy & launch bank app
@@ -60,9 +65,15 @@ export async function executeOneTapPay(
     }
   }
 
-  // 3. Copy amount (and target fallback info) to clipboard
+  // 3. Copy exact amount to clipboard
   const amountText = satangToBahtString(amountSatang);
   await Clipboard.setStringAsync(amountText);
+
+  const photoStatusLine = savedToPhotos
+    ? 'บันทึก QR ลงอัลบั้มรูปแล้ว\n'
+    : photosPermissionDenied
+      ? 'ไม่ได้รับสิทธิ์บันทึก QR ลงอัลบั้ม — กรุณาอนุญาตสิทธิ์รูปภาพหรือแคปหน้าจอ QR\n'
+      : '';
 
   // 4. Launch Thai bank app with graceful fallback alert
   let openedBankApp = false;
@@ -76,7 +87,7 @@ export async function executeOneTapPay(
     } else {
       Alert.alert(
         `ไม่สามารถเปิดแอป ${target.bank.nameTh}`,
-        `${savedToPhotos ? 'บันทึก QR ลงอัลบั้มรูปแล้ว\n' : ''}คัดลอกยอด ${amountText} บาทแล้ว (PromptPay: ${promptPayTarget})\n\nคำแนะนำ: ${target.scanGuideTh}`,
+        `${photoStatusLine}คัดลอกยอด ${amountText} บาทแล้ว (PromptPay: ${promptPayTarget})\n\nคำแนะนำ: ${target.scanGuideTh}`,
         [
           { text: 'ปิด', style: 'cancel' },
           ...(target.fallbackUrl.startsWith('https://')
@@ -96,13 +107,15 @@ export async function executeOneTapPay(
   } catch {
     Alert.alert(
       `เปิดแอป ${target.bank.nameTh} ไม่สำเร็จ`,
-      `${savedToPhotos ? 'บันทึก QR ลงอัลบั้มรูปแล้ว\n' : ''}คัดลอกยอด ${amountText} บาทแล้ว\n\n${target.scanGuideTh}`,
+      `${photoStatusLine}คัดลอกยอด ${amountText} บาทแล้ว (PromptPay: ${promptPayTarget})\n\n${target.scanGuideTh}`,
     );
   }
 
   return {
     savedToPhotos,
+    photosPermissionDenied,
     copiedText: amountText,
+    copiedTarget: promptPayTarget,
     openedBankApp,
     scanGuideTh: target.scanGuideTh,
   };
