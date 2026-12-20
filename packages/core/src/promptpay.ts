@@ -38,10 +38,25 @@ function stripNonDigits(target: string): string {
 }
 
 /**
+ * Normalize a PromptPay target string by stripping non-digits and converting
+ * Thai international mobile prefixes (0066xxxxxxxxx / 66xxxxxxxxx) to 0xxxxxxxxx.
+ */
+export function normalizePromptPayTarget(target: string): string {
+  const digits = stripNonDigits(target);
+  if (digits.length === 13 && digits.startsWith('0066')) {
+    return `0${digits.slice(4)}`;
+  }
+  if (digits.length === 11 && digits.startsWith('66')) {
+    return `0${digits.slice(2)}`;
+  }
+  return digits;
+}
+
+/**
  * Detect PromptPay target type from a raw phone number, National ID, or e-Wallet ID.
  */
 export function detectPromptPayTargetType(target: string): PromptPayTargetType {
-  const digits = stripNonDigits(target);
+  const digits = normalizePromptPayTarget(target);
   if (digits.length === 10 && digits.startsWith('0')) {
     return 'MOBILE';
   }
@@ -60,7 +75,19 @@ export function detectPromptPayTargetType(target: string): PromptPayTargetType {
  * Returns true if the given target is a 13-digit Thai National ID / Tax ID.
  */
 export function isNationalIdTarget(target: string): boolean {
-  return stripNonDigits(target).length === 13;
+  return normalizePromptPayTarget(target).length === 13;
+}
+
+/**
+ * Returns true if the given target is a valid PromptPay target (mobile, National ID, or e-Wallet).
+ */
+export function isValidPromptPayTarget(target: string): boolean {
+  try {
+    detectPromptPayTargetType(target);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -70,7 +97,7 @@ export function isNationalIdTarget(target: string): boolean {
  * - e-Wallet (15 digits): xxx-xxx-xxx-2345
  */
 export function maskAccountDisplay(target: string): string {
-  const digits = stripNonDigits(target);
+  const digits = normalizePromptPayTarget(target);
   const type = detectPromptPayTargetType(digits);
 
   if (type === 'MOBILE') {
@@ -83,6 +110,21 @@ export function maskAccountDisplay(target: string): string {
 }
 
 /**
+ * Safely mask any payment target (PromptPay or bank account number) without throwing.
+ */
+export function maskTargetSafe(target: string): string {
+  try {
+    return maskAccountDisplay(target);
+  } catch {
+    const digits = stripNonDigits(target);
+    if (digits.length >= 6) {
+      return `xxx-x-xx${digits.slice(-4)}`;
+    }
+    return target.trim() || '-';
+  }
+}
+
+/**
  * Generate an EMVCo PromptPay QR payload string.
  * - Static QR (010211) when amountSatang is omitted or <= 0.
  * - Dynamic QR (010212) with Tag 54 when amountSatang > 0.
@@ -90,7 +132,7 @@ export function maskAccountDisplay(target: string): string {
 export function generatePromptPayPayload(
   options: PromptPayPayloadOptions,
 ): PromptPayPayloadResult {
-  const digits = stripNonDigits(options.target);
+  const digits = normalizePromptPayTarget(options.target);
   const targetType = detectPromptPayTargetType(digits);
 
   let subTag: string;

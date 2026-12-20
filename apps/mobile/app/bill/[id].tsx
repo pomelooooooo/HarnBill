@@ -22,7 +22,7 @@ import {
   buildNudgeMessage,
   formatThb,
   getBankConfig,
-  maskAccountDisplay,
+  maskTargetSafe,
   type NudgeTone,
   type ThaiBankCode,
 } from '@harnbill/core';
@@ -130,7 +130,7 @@ export default function BillDetailScreen() {
       payUrl,
       tone: nudgeTone,
       payeeName: bill.payeeName,
-      promptPayMasked: maskAccountDisplay(bill.promptPayTarget),
+      promptPayMasked: maskTargetSafe(bill.promptPayTarget),
     });
 
     await Share.share({

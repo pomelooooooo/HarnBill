@@ -26,7 +26,7 @@ export async function POST(req: NextRequest) {
     const paymentChannelId =
       typeof body.paymentChannelId === "string"
         ? body.paymentChannelId
-        : "ch-kbank-main";
+        : "";
     const participants = Array.isArray(body.participants)
       ? body.participants
       : [];

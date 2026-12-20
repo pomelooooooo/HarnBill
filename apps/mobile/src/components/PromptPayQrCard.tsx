@@ -6,6 +6,7 @@ import {
   formatThb,
   generatePromptPayPayload,
   isNationalIdTarget,
+  maskTargetSafe,
 } from '@harnbill/core';
 
 interface PromptPayQrCardProps {
@@ -23,10 +24,43 @@ export function PromptPayQrCard({
   billTitle,
   captureRef,
 }: PromptPayQrCardProps) {
-  const pp = generatePromptPayPayload({
-    target,
-    amountSatang: amountSatang > 0 ? amountSatang : undefined,
-  });
+  let pp: ReturnType<typeof generatePromptPayPayload> | null = null;
+  try {
+    if (target.trim()) {
+      pp = generatePromptPayPayload({
+        target,
+        amountSatang: amountSatang > 0 ? amountSatang : undefined,
+      });
+    }
+  } catch {
+    pp = null;
+  }
+
+  if (!pp) {
+    const rawDigits = target.replace(/\D/g, '');
+    const masked = maskTargetSafe(target);
+    return (
+      <View ref={captureRef} collapsable={false} style={styles.card}>
+        <View style={[styles.header, styles.bankHeader]}>
+          <Text style={styles.headerBadge}>โอนผ่านบัญชีธนาคาร</Text>
+        </View>
+
+        <Text style={styles.amount}>{formatThb(amountSatang)}</Text>
+        <Text style={styles.payee}>{payeeName}</Text>
+        {rawDigits ? (
+          <Text style={styles.accountDigits}>{rawDigits}</Text>
+        ) : null}
+        {masked ? <Text style={styles.target}>{masked}</Text> : null}
+        <Text style={styles.billTitle} numberOfLines={1}>
+          {billTitle}
+        </Text>
+        <Text style={styles.fallbackNote}>
+          ช่องทางนี้เป็นเลขบัญชีธนาคาร (ไม่มี PromptPay QR)
+          กรุณาคัดลอกเลขบัญชีไปโอนในแอปธนาคาร
+        </Text>
+      </View>
+    );
+  }
 
   const qr = QRCode.create(pp.payload, { errorCorrectionLevel: 'M' });
   const moduleCount = qr.modules.size;
@@ -104,6 +138,9 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     marginBottom: 16,
   },
+  bankHeader: {
+    backgroundColor: '#1E293B',
+  },
   headerBadge: {
     color: '#FFFFFF',
     fontSize: 12,
@@ -129,6 +166,13 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: '#334155',
   },
+  accountDigits: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: '#0F172A',
+    letterSpacing: 1,
+    marginTop: 6,
+  },
   target: {
     fontSize: 13,
     color: '#64748B',
@@ -139,5 +183,16 @@ const styles = StyleSheet.create({
     color: '#94A3B8',
     marginTop: 6,
     maxWidth: 240,
+  },
+  fallbackNote: {
+    fontSize: 12,
+    color: '#475569',
+    textAlign: 'center',
+    marginTop: 10,
+    lineHeight: 18,
+    backgroundColor: '#F8FAFC',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
   },
 });

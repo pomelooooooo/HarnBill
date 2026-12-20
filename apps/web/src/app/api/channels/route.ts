@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { ThaiBankCodeSchema } from "@harnbill/core";
+import {
+  isValidPromptPayTarget,
+  normalizePromptPayTarget,
+  ThaiBankCodeSchema,
+} from "@harnbill/core";
 import { getCurrentUser } from "@/lib/auth";
 import { deleteChannel, listChannels, upsertChannel } from "@/lib/store";
 
@@ -15,7 +19,9 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const label = typeof body.label === "string" ? body.label.trim() : "";
     const target =
-      typeof body.target === "string" ? body.target.replace(/\D/g, "") : "";
+      typeof body.target === "string"
+        ? normalizePromptPayTarget(body.target)
+        : "";
     const payeeName =
       typeof body.payeeName === "string" ? body.payeeName.trim() : "";
     const bankParsed = ThaiBankCodeSchema.safeParse(body.bankCode ?? "KBANK");
@@ -23,6 +29,16 @@ export async function POST(req: NextRequest) {
     if (!label || !target || !payeeName || !bankParsed.success) {
       return NextResponse.json(
         { error: "กรุณากรอกข้อมูลช่องทางรับเงินให้ครบถ้วน" },
+        { status: 400 },
+      );
+    }
+
+    if (target.length < 10 || target.length > 15) {
+      return NextResponse.json(
+        {
+          error:
+            "กรุณากรอกเบอร์พร้อมเพย์ (10 หลัก ขึ้นต้นด้วย 0), เลขบัตรประชาชน 13 หลัก หรือเลขบัญชีธนาคาร 10–15 หลัก",
+        },
         { status: 400 },
       );
     }
@@ -41,7 +57,10 @@ export async function POST(req: NextRequest) {
       isDefault: Boolean(body.isDefault),
     });
 
-    return NextResponse.json({ channel }, { status: 201 });
+    return NextResponse.json(
+      { channel, isPromptPayQrSupported: isValidPromptPayTarget(target) },
+      { status: 201 },
+    );
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to save channel" },

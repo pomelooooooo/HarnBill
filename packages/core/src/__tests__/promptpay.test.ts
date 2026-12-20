@@ -3,9 +3,13 @@ import {
   crc16CcittFalse,
   generatePromptPayPayload,
   isNationalIdTarget,
+  isValidPromptPayTarget,
   maskAccountDisplay,
+  maskTargetSafe,
+  normalizePromptPayTarget,
   parsePromptPayPayload,
 } from '../promptpay';
+import { PaymentTargetSchema, PromptPayTargetSchema } from '../schemas';
 
 describe('promptpay', () => {
   it('generates static PromptPay QR for 10-digit mobile number (0066 format)', () => {
@@ -89,5 +93,43 @@ describe('promptpay', () => {
     const tampered = `${mobileQr.payload.slice(0, -1)}0`;
     expect(parsePromptPayPayload(tampered).valid).toBe(false);
     expect(parsePromptPayPayload('https://example.com').valid).toBe(false);
+  });
+
+  it('normalizes +66, 66, and 0066 mobile numbers to 0xxxxxxxxx and MOBILE type', () => {
+    for (const raw of ['+66 81-234-5678', '66812345678', '0066812345678']) {
+      expect(normalizePromptPayTarget(raw)).toBe('0812345678');
+      expect(isNationalIdTarget(raw)).toBe(false);
+      const res = generatePromptPayPayload({ target: raw });
+      expect(res.targetType).toBe('MOBILE');
+      expect(res.normalizedTarget).toBe('0066812345678');
+      expect(res.payload).toContain('01130066812345678');
+    }
+  });
+
+  it('validates PromptPay targets via isValidPromptPayTarget', () => {
+    expect(isValidPromptPayTarget('0812345678')).toBe(true);
+    expect(isValidPromptPayTarget('+66 81-234-5678')).toBe(true);
+    expect(isValidPromptPayTarget('0066812345678')).toBe(true);
+    expect(isValidPromptPayTarget('1234567890123')).toBe(true);
+    expect(isValidPromptPayTarget('140000123456789')).toBe(true);
+
+    expect(isValidPromptPayTarget('1234567890')).toBe(false);
+    expect(isValidPromptPayTarget('')).toBe(false);
+    expect(isValidPromptPayTarget('12345')).toBe(false);
+  });
+
+  it('validates PromptPayTargetSchema and PaymentTargetSchema', () => {
+    expect(PromptPayTargetSchema.parse('+66812345678')).toBe('0812345678');
+    expect(() => PromptPayTargetSchema.parse('1234567890')).toThrow();
+
+    expect(PaymentTargetSchema.parse('0812345678')).toBe('0812345678');
+    expect(PaymentTargetSchema.parse('1234567890')).toBe('1234567890');
+    expect(() => PaymentTargetSchema.parse('12345')).toThrow();
+  });
+
+  it('masks targets safely without throwing via maskTargetSafe', () => {
+    expect(maskTargetSafe('0812345678')).toBe('081-xxx-5678');
+    expect(maskTargetSafe('1234567890')).toBe('xxx-x-xx7890');
+    expect(maskTargetSafe('')).toBe('-');
   });
 });

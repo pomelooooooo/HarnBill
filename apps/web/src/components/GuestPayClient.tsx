@@ -5,14 +5,17 @@ import Link from "next/link";
 import QRCode from "qrcode";
 import jsQR from "jsqr";
 import {
+  AlertTriangle,
   ArrowLeft,
   Check,
   ChevronDown,
   ChevronUp,
   Copy,
   Download,
+  ExternalLink,
   FlaskConical,
   Link2,
+  RefreshCw,
   Upload,
   X,
 } from "lucide-react";
@@ -23,6 +26,8 @@ import {
   formatThb,
   generatePromptPayPayload,
   getBankConfig,
+  isValidPromptPayTarget,
+  maskTargetSafe,
   type ThaiBankCode,
   type UserProfile,
 } from "@harnbill/core";
@@ -43,6 +48,30 @@ import {
 } from "@/components/TinoPrimitives";
 
 const BANK_STORAGE_KEY = "harnbill_default_bank";
+
+function detectDevicePlatform(): {
+  platform: "ios" | "android" | "web";
+  isLineBrowser: boolean;
+  isInAppBrowser: boolean;
+} {
+  if (typeof window === "undefined") {
+    return { platform: "web", isLineBrowser: false, isInAppBrowser: false };
+  }
+  const ua = window.navigator.userAgent || "";
+  const isIos =
+    /iphone|ipad|ipod/i.test(ua) ||
+    (/macintosh/i.test(ua) && navigator.maxTouchPoints > 1);
+  const isAndroid = /android/i.test(ua);
+  const platform: "ios" | "android" | "web" = isAndroid
+    ? "android"
+    : isIos
+      ? "ios"
+      : "web";
+  const isLineBrowser = /Line\//i.test(ua);
+  const isInAppBrowser =
+    /Line\/|FBAN|FBAV|Instagram|MicroMessenger/i.test(ua);
+  return { platform, isLineBrowser, isInAppBrowser };
+}
 
 export interface GuestPayClientProps {
   initialBill: BillRecord;
@@ -91,8 +120,17 @@ export function GuestPayClient({
   const [defaultBank, setDefaultBank] = useState<ThaiBankCode>(
     currentUser?.defaultPayerBankCode ?? "KBANK",
   );
+  const [devicePlatform, setDevicePlatform] = useState<"ios" | "android" | "web">(
+    "web",
+  );
   const [isLineBrowser, setIsLineBrowser] = useState(false);
+  const [isInAppBrowser, setIsInAppBrowser] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState<string>("");
+  const [qrStatus, setQrStatus] = useState<
+    "loading" | "ready" | "bank_account_only" | "missing_target" | "error"
+  >("loading");
+  const [isStaticQr, setIsStaticQr] = useState(false);
+  const [qrRetryTick, setQrRetryTick] = useState(0);
   const [copiedText, setCopiedText] = useState<string | null>(null);
   const [breakdownOpen, setBreakdownOpen] = useState(true);
   const [updatingItems, setUpdatingItems] = useState(false);
@@ -101,12 +139,17 @@ export function GuestPayClient({
     null,
   );
   const [launchNotice, setLaunchNotice] = useState<string | null>(null);
+  const [launchFallbackVisible, setLaunchFallbackVisible] = useState(false);
+  const [launchFallbackReason, setLaunchFallbackReason] = useState<
+    "in_app" | "desktop" | "not_opened" | null
+  >(null);
   const [awaitingBankReturn, setAwaitingBankReturn] = useState(false);
   const [returnedPendingBanner, setReturnedPendingBanner] = useState(false);
   const [claimingShare, setClaimingShare] = useState(false);
   const [claimMessage, setClaimMessage] = useState<string | null>(null);
   const [claimError, setClaimError] = useState<string | null>(null);
   const slipInputRef = useRef<HTMLInputElement | null>(null);
+  const launchTimerRef = useRef<number | null>(null);
   const [celebrationState, setCelebrationState] = useState<{
     open: boolean;
     amountSatang: number;
@@ -135,8 +178,10 @@ export function GuestPayClient({
 
   useEffect(() => {
     if (typeof window !== "undefined") {
-      const ua = window.navigator.userAgent || "";
-      setIsLineBrowser(/Line\//i.test(ua));
+      const detected = detectDevicePlatform();
+      setDevicePlatform(detected.platform);
+      setIsLineBrowser(detected.isLineBrowser);
+      setIsInAppBrowser(detected.isInAppBrowser);
       if (currentUser?.defaultPayerBankCode) {
         setDefaultBank(currentUser.defaultPayerBankCode);
         return;
@@ -158,41 +203,90 @@ export function GuestPayClient({
   const shouldShowQr =
     bill.status !== "SETTLED" &&
     Boolean(activeShare) &&
-    activeShare?.status !== "PAID" &&
-    (activeShare?.amountSatang ?? 0) > 0;
+    activeShare?.status !== "PAID";
+
+  const activeShareId = activeShare?.id;
+  const activeShareAmountSatang = activeShare?.amountSatang ?? 0;
 
   useEffect(() => {
-    if (!shouldShowQr || !activeShare) {
+    if (!shouldShowQr || !activeShareId) {
       setQrDataUrl("");
       return;
     }
 
-    let cancelled = false;
-    try {
-      const pp = generatePromptPayPayload({
-        target: bill.promptPayTarget,
-        amountSatang: activeShare.amountSatang,
-      });
-
-      QRCode.toDataURL(pp.payload, {
-        width: 320,
-        margin: 2,
-        color: { dark: "#141615", light: "#ffffff" },
-      })
-        .then((url) => {
-          if (!cancelled) setQrDataUrl(url);
-        })
-        .catch(() => {
-          if (!cancelled) setQrDataUrl("");
-        });
-    } catch {
+    if (!bill.promptPayTarget?.trim()) {
       setQrDataUrl("");
+      setQrStatus("missing_target");
+      return;
     }
+
+    if (!isValidPromptPayTarget(bill.promptPayTarget)) {
+      setQrDataUrl("");
+      setQrStatus("bank_account_only");
+      return;
+    }
+
+    let cancelled = false;
+    setQrStatus("loading");
+    const hasPositiveAmount = activeShareAmountSatang > 0;
+    setIsStaticQr(!hasPositiveAmount);
+
+    const generateQr = async () => {
+      try {
+        const pp = generatePromptPayPayload({
+          target: bill.promptPayTarget,
+          amountSatang: hasPositiveAmount ? activeShareAmountSatang : undefined,
+        });
+
+        try {
+          const url = await QRCode.toDataURL(pp.payload, {
+            width: 360,
+            margin: 2,
+            errorCorrectionLevel: "M",
+            color: { dark: "#141615", light: "#ffffff" },
+          });
+          if (!cancelled) {
+            setQrDataUrl(url);
+            setQrStatus("ready");
+          }
+          return;
+        } catch {
+          // Canvas/toDataURL can fail in iOS Lockdown Mode or restricted WebViews; fall back to SVG
+          const svg = await QRCode.toString(pp.payload, {
+            type: "svg",
+            width: 360,
+            margin: 2,
+            errorCorrectionLevel: "M",
+            color: { dark: "#141615", light: "#ffffff" },
+          });
+          if (!cancelled) {
+            setQrDataUrl(
+              `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`,
+            );
+            setQrStatus("ready");
+          }
+          return;
+        }
+      } catch {
+        if (!cancelled) {
+          setQrDataUrl("");
+          setQrStatus("error");
+        }
+      }
+    };
+
+    void generateQr();
 
     return () => {
       cancelled = true;
     };
-  }, [shouldShowQr, bill.promptPayTarget, activeShare]);
+  }, [
+    shouldShowQr,
+    bill.promptPayTarget,
+    activeShareId,
+    activeShareAmountSatang,
+    qrRetryTick,
+  ]);
 
   const copyToClipboard = async (text: string, label: string) => {
     try {
@@ -204,6 +298,45 @@ export function GuestPayClient({
         locale === "en" ? "Could not copy automatically" : "ไม่สามารถคัดลอกอัตโนมัติได้",
       );
       setTimeout(() => setCopiedText(null), 2200);
+    }
+  };
+
+  const copyTextNonBlocking = (text: string, label: string) => {
+    if (
+      typeof navigator !== "undefined" &&
+      navigator.clipboard &&
+      typeof navigator.clipboard.writeText === "function"
+    ) {
+      navigator.clipboard
+        .writeText(text)
+        .then(() => {
+          setCopiedText(label);
+          setTimeout(() => setCopiedText(null), 2200);
+        })
+        .catch(() => {
+          // ignore async clipboard denial inside user gesture
+        });
+      return;
+    }
+
+    if (typeof document !== "undefined") {
+      try {
+        const textarea = document.createElement("textarea");
+        textarea.value = text;
+        textarea.setAttribute("readonly", "");
+        textarea.style.position = "fixed";
+        textarea.style.opacity = "0";
+        document.body.appendChild(textarea);
+        textarea.select();
+        const ok = document.execCommand("copy");
+        document.body.removeChild(textarea);
+        if (ok) {
+          setCopiedText(label);
+          setTimeout(() => setCopiedText(null), 2200);
+        }
+      } catch {
+        // ignore fallback copy failure
+      }
     }
   };
 
@@ -259,7 +392,11 @@ export function GuestPayClient({
 
     ctx.fillStyle = "#5A625B";
     ctx.font = "24px sans-serif";
-    ctx.fillText(`PromptPay: ${maskedTarget}`, canvas.width / 2, 804);
+    ctx.fillText(
+      `PromptPay: ${maskedTarget || maskTargetSafe(bill.promptPayTarget)}`,
+      canvas.width / 2,
+      804,
+    );
 
     ctx.fillStyle = "#8C948D";
     ctx.font = "20px sans-serif";
@@ -271,10 +408,37 @@ export function GuestPayClient({
       860,
     );
 
+    const filename = `harnbill-${activeShare.participantName}-qr.png`;
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, "image/png"),
+    );
+
+    if (
+      blob &&
+      (devicePlatform === "ios" || devicePlatform === "android") &&
+      typeof navigator !== "undefined" &&
+      typeof navigator.share === "function"
+    ) {
+      try {
+        const file = new File([blob], filename, { type: "image/png" });
+        if (
+          typeof navigator.canShare === "function" &&
+          navigator.canShare({ files: [file] })
+        ) {
+          await navigator.share({ files: [file], title: bill.title });
+          return;
+        }
+      } catch (err) {
+        if (err instanceof Error && err.name === "AbortError") {
+          return;
+        }
+      }
+    }
+
     const pngUrl = canvas.toDataURL("image/png");
     const link = document.createElement("a");
     link.href = pngUrl;
-    link.download = `harnbill-${activeShare.participantName}-qr.png`;
+    link.download = filename;
     link.click();
   };
 
@@ -360,31 +524,84 @@ export function GuestPayClient({
     checkPaymentStatus,
   ]);
 
-  const handleBankLaunch = async () => {
-    if (!activeShare) return;
-    const bank = getBankConfig(defaultBank);
-    const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
-    const platform: "ios" | "android" | "web" = /android/i.test(ua)
-      ? "android"
-      : /iphone|ipad|ipod/i.test(ua)
-        ? "ios"
-        : "web";
+  useEffect(() => {
+    const clearPendingLaunchTimer = () => {
+      if (launchTimerRef.current !== null) {
+        window.clearTimeout(launchTimerRef.current);
+        launchTimerRef.current = null;
+      }
+    };
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        clearPendingLaunchTimer();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("pagehide", clearPendingLaunchTimer);
+    window.addEventListener("blur", clearPendingLaunchTimer);
+    return () => {
+      clearPendingLaunchTimer();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("pagehide", clearPendingLaunchTimer);
+      window.removeEventListener("blur", clearPendingLaunchTimer);
+    };
+  }, []);
 
+  const handleBankLaunch = () => {
+    if (!activeShare) return;
+    if (launchTimerRef.current !== null) {
+      window.clearTimeout(launchTimerRef.current);
+      launchTimerRef.current = null;
+    }
+
+    const bank = getBankConfig(defaultBank);
+    const detected = detectDevicePlatform();
+    const platform = detected.platform;
     const target = buildBankLaunchTarget(defaultBank, platform);
-    await copyToClipboard(
-      (activeShare.amountSatang / 100).toFixed(2),
-      locale === "en"
-        ? `Copied ${formatThb(activeShare.amountSatang)}`
-        : `คัดลอกยอด ${formatThb(activeShare.amountSatang)} แล้ว`,
-    );
+
+    if (qrStatus === "bank_account_only") {
+      const acct = bill.bankAccountNo ?? bill.promptPayTarget;
+      copyTextNonBlocking(
+        acct,
+        locale === "en" ? "Account copied!" : "คัดลอกเลขบัญชีแล้ว",
+      );
+    } else {
+      copyTextNonBlocking(
+        (activeShare.amountSatang / 100).toFixed(2),
+        locale === "en"
+          ? `Copied ${formatThb(activeShare.amountSatang)}`
+          : `คัดลอกยอด ${formatThb(activeShare.amountSatang)} แล้ว`,
+      );
+    }
+
+    if (detected.isInAppBrowser) {
+      setLaunchNotice(bank.scanGuideTh);
+      setLaunchFallbackVisible(true);
+      setLaunchFallbackReason("in_app");
+      return;
+    }
+
+    if (platform === "web") {
+      setLaunchNotice(bank.scanGuideTh);
+      setLaunchFallbackVisible(true);
+      setLaunchFallbackReason("desktop");
+      return;
+    }
 
     setAwaitingBankReturn(true);
     setReturnedPendingBanner(false);
-    setLaunchNotice(`${bank.scanGuideTh}`);
+    setLaunchNotice(bank.scanGuideTh);
+    setLaunchFallbackVisible(false);
+    setLaunchFallbackReason(null);
 
-    if (platform === "ios" || platform === "android") {
-      window.location.href = target.primaryUrl;
-    }
+    window.location.href = target.primaryUrl;
+
+    launchTimerRef.current = window.setTimeout(() => {
+      if (!document.hidden) {
+        setLaunchFallbackVisible(true);
+        setLaunchFallbackReason("not_opened");
+      }
+    }, 1800);
   };
 
   const handleToggleItem = async (itemId: string) => {
@@ -634,7 +851,8 @@ export function GuestPayClient({
 
           <div className="mt-4">
             <div className="text-xs font-medium text-white/60">
-              {bill.title} • {bill.payeeName} ({maskedTarget})
+              {bill.title} • {bill.payeeName} (
+              {maskedTarget || maskTargetSafe(bill.promptPayTarget) || "-"})
             </div>
             {activeShare ? (
               <div className="mt-1.5 flex items-baseline justify-between gap-2">
@@ -705,6 +923,22 @@ export function GuestPayClient({
                 ? 'Tap ⋮ / Share → "Open in default browser" to save QR and launch banking apps smoothly.'
                 : 'กด ⋮ / แชร์ → "เปิดในเบราว์เซอร์เริ่มต้น" เพื่อบันทึกรูป QR และเปิดแอปธนาคารได้ทันที'}
             </p>
+            <button
+              type="button"
+              onClick={() => {
+                const url = new URL(window.location.href);
+                url.searchParams.set("openExternalBrowser", "1");
+                window.location.href = url.toString();
+              }}
+              className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-amber-900 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-amber-800"
+            >
+              <ExternalLink size={12} />
+              <span>
+                {locale === "en"
+                  ? "Open in Safari / Chrome"
+                  : "เปิดใน Safari / Chrome"}
+              </span>
+            </button>
           </div>
         )}
 
@@ -890,19 +1124,144 @@ export function GuestPayClient({
                   <div className="mb-3 flex items-center gap-2 rounded-full bg-[#F6F7F6] px-3 py-1">
                     <PromptPayLogo size={18} />
                     <span className="text-[11px] font-extrabold text-[#141615]">
-                      THAI QR PAYMENT • PromptPay
+                      {qrStatus === "bank_account_only"
+                        ? locale === "en"
+                          ? "BANK ACCOUNT TRANSFER"
+                          : "โอนผ่านบัญชีธนาคาร"
+                        : "THAI QR PAYMENT • PromptPay"}
                     </span>
                   </div>
 
-                  {qrDataUrl ? (
-                    <img
-                      src={qrDataUrl}
-                      alt="PromptPay QR Code"
-                      className="h-48 w-48 rounded-2xl border border-[#E5E8E5] bg-white p-2 shadow-xs"
-                    />
+                  {qrStatus === "ready" && qrDataUrl ? (
+                    <>
+                      <img
+                        src={qrDataUrl}
+                        alt="PromptPay QR Code"
+                        style={{ WebkitTouchCallout: "default" }}
+                        className="h-48 w-48 rounded-2xl border border-[#E5E8E5] bg-white p-2 shadow-xs"
+                      />
+                      {isStaticQr && (
+                        <span className="mt-2 rounded-full bg-[#F6F7F6] px-3 py-1 text-[10px] font-bold text-[#5A625B]">
+                          {locale === "en"
+                            ? "Static QR (enter amount in bank app or pick items above)"
+                            : "QR ไม่ระบุยอด (กรอกยอดเองในแอป หรือเลือกเมนูด้านบน)"}
+                        </span>
+                      )}
+                      <p className="mt-1.5 text-center text-[10px] text-[#8C948D]">
+                        {locale === "en"
+                          ? "Tip: Press & hold the QR to save to Photos"
+                          : "แตะค้างที่รูป QR เพื่อบันทึกลงอัลบั้มรูปได้ทันที"}
+                      </p>
+                    </>
+                  ) : qrStatus === "bank_account_only" ? (
+                    <div className="w-full rounded-2xl border border-[#E5E8E5] bg-[#F6F7F6] p-4 text-center">
+                      <div className="mx-auto flex items-center justify-center gap-2">
+                        <BankLogo code={bill.bankCode} size={36} />
+                        <div className="text-left">
+                          <div className="text-xs font-extrabold text-[#141615]">
+                            {getBankConfig(bill.bankCode).nameTh}
+                          </div>
+                          <div className="text-[11px] text-[#5A625B]">
+                            {bill.payeeName}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="mt-3 rounded-xl bg-white px-3 py-2.5 font-mono text-lg font-extrabold tracking-wider text-[#141615]">
+                        {bill.bankAccountNo ?? bill.promptPayTarget}
+                      </div>
+                      <p className="mt-2 text-[11px] leading-relaxed text-[#5A625B]">
+                        {locale === "en"
+                          ? "This channel uses a bank account number instead of a PromptPay ID, so no QR code is generated."
+                          : "ช่องทางนี้เป็นเลขบัญชีธนาคาร (ไม่ใช่เบอร์/รหัสพร้อมเพย์) จึงไม่มีรูป PromptPay QR ให้สแกน"}
+                      </p>
+                      <div className="mt-3 flex flex-wrap justify-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void copyToClipboard(
+                              bill.bankAccountNo ?? bill.promptPayTarget,
+                              locale === "en"
+                                ? "Account copied!"
+                                : "คัดลอกเลขบัญชีแล้ว",
+                            )
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-full bg-[#141615] px-3.5 py-1.5 text-[11px] font-bold text-white hover:bg-[#2A2E2B]"
+                        >
+                          <Copy size={12} />
+                          <span>คัดลอกเลขบัญชี</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void copyToClipboard(
+                              (activeShare.amountSatang / 100).toFixed(2),
+                              locale === "en"
+                                ? `Copied ${formatThb(activeShare.amountSatang)}`
+                                : `คัดลอกยอด ${formatThb(activeShare.amountSatang)} แล้ว`,
+                            )
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E8E5] bg-white px-3.5 py-1.5 text-[11px] font-bold text-[#141615] hover:bg-[#EAECE9]"
+                        >
+                          <Copy size={12} />
+                          <span>คัดลอกยอดเงิน</span>
+                        </button>
+                      </div>
+                    </div>
+                  ) : qrStatus === "missing_target" ? (
+                    <div className="w-full rounded-2xl border border-amber-300 bg-amber-50 p-4 text-center text-xs text-amber-900">
+                      <AlertTriangle
+                        size={20}
+                        className="mx-auto mb-1.5 text-amber-600"
+                      />
+                      <p className="font-bold">
+                        {locale === "en"
+                          ? "No PromptPay or bank account configured yet"
+                          : "ผู้สร้างบิลยังไม่ได้ตั้งค่า PromptPay / เลขบัญชี"}
+                      </p>
+                      <p className="mt-1 text-[11px] text-amber-800">
+                        {locale === "en"
+                          ? "Ask the host to add a payment channel in their Profile."
+                          : "กรุณาแจ้งผู้สร้างบิลให้เพิ่มช่องทางรับเงินในหน้าโปรไฟล์"}
+                      </p>
+                    </div>
+                  ) : qrStatus === "error" ? (
+                    <div className="w-full rounded-2xl border border-rose-200 bg-rose-50 p-4 text-center text-xs text-rose-900">
+                      <p className="font-bold">
+                        {locale === "en"
+                          ? "Could not generate PromptPay QR"
+                          : "ไม่สามารถสร้างรูป PromptPay QR ได้"}
+                      </p>
+                      <div className="mt-3 flex flex-wrap justify-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setQrRetryTick((n) => n + 1)}
+                          className="inline-flex items-center gap-1.5 rounded-full bg-rose-600 px-3.5 py-1.5 text-[11px] font-bold text-white hover:bg-rose-700"
+                        >
+                          <RefreshCw size={12} />
+                          <span>ลองสร้าง QR ใหม่</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void copyToClipboard(
+                              bill.bankAccountNo ?? bill.promptPayTarget,
+                              locale === "en"
+                                ? "Copied!"
+                                : "คัดลอก PromptPay แล้ว",
+                            )
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-full border border-rose-200 bg-white px-3.5 py-1.5 text-[11px] font-bold text-rose-900 hover:bg-rose-100"
+                        >
+                          <Copy size={12} />
+                          <span>คัดลอก PromptPay</span>
+                        </button>
+                      </div>
+                    </div>
                   ) : (
-                    <div className="flex h-48 w-48 items-center justify-center rounded-2xl bg-[#F6F7F6] text-xs text-[#5A625B]">
-                      QR...
+                    <div className="flex h-48 w-48 items-center justify-center rounded-2xl bg-[#F6F7F6] text-xs font-medium text-[#5A625B]">
+                      {locale === "en"
+                        ? "Generating PromptPay QR..."
+                        : "กำลังสร้าง PromptPay QR..."}
                     </div>
                   )}
 
@@ -910,19 +1269,21 @@ export function GuestPayClient({
                     <span className="font-bold text-[#141615]">
                       {bill.payeeName}
                     </span>{" "}
-                    • {maskedTarget}
+                    • {maskedTarget || maskTargetSafe(bill.promptPayTarget) || "-"}
                   </div>
 
                   {/* 3 Compact Pill Buttons */}
                   <div className="mt-3.5 flex w-full flex-wrap justify-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => void handleDownloadQrCard()}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E8E5] bg-[#F6F7F6] px-3 py-1.5 text-[11px] font-bold text-[#141615] hover:bg-[#EAECE9]"
-                    >
-                      <Download size={13} />
-                      {t("guest.saveQr")}
-                    </button>
+                    {qrDataUrl && (
+                      <button
+                        type="button"
+                        onClick={() => void handleDownloadQrCard()}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E8E5] bg-[#F6F7F6] px-3 py-1.5 text-[11px] font-bold text-[#141615] hover:bg-[#EAECE9]"
+                      >
+                        <Download size={13} />
+                        {t("guest.saveQr")}
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() =>
@@ -981,7 +1342,7 @@ export function GuestPayClient({
 
                   <button
                     type="button"
-                    onClick={() => void handleBankLaunch()}
+                    onClick={handleBankLaunch}
                     className="tino-green-btn mt-4 flex w-full items-center justify-center gap-2.5 rounded-2xl px-5 py-3.5 text-sm font-extrabold text-white transition active:scale-[0.99]"
                   >
                     <BankLogo code={defaultBank} size={24} />
@@ -995,7 +1356,96 @@ export function GuestPayClient({
 
                   {launchNotice && (
                     <div className="mt-2.5 rounded-2xl bg-[#F6F7F6] p-3 text-[11px] text-[#5A625B]">
-                      💡 {launchNotice}
+                      <div>💡 {launchNotice}</div>
+
+                      {launchFallbackVisible && (
+                        <div className="mt-2.5 space-y-2 border-t border-[#E5E8E5] pt-2.5">
+                          <p className="font-semibold text-[#141615]">
+                            {launchFallbackReason === "in_app"
+                              ? locale === "en"
+                                ? "In-app browsers (LINE / FB / IG) block opening banking apps directly."
+                                : "เบราว์เซอร์ในแอป (LINE / FB / IG) บล็อกการเปิดแอปธนาคารโดยตรง"
+                              : launchFallbackReason === "desktop"
+                                ? `ใช้งานบนคอมพิวเตอร์ — ใช้มือถือเปิดแอป ${selectedBankConfig.shortLabel} สแกน QR บนหน้าจอได้เลย`
+                                : `หากแอป ${selectedBankConfig.shortLabel} ไม่เปิดอัตโนมัติ ให้กด 'บันทึก QR' แล้วเปิดแอปธนาคารจากหน้าโฮมเพื่อสแกนจากอัลบั้ม`}
+                          </p>
+
+                          <div className="flex flex-wrap gap-1.5">
+                            {launchFallbackReason === "in_app" &&
+                              isLineBrowser && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const url = new URL(window.location.href);
+                                    url.searchParams.set(
+                                      "openExternalBrowser",
+                                      "1",
+                                    );
+                                    window.location.href = url.toString();
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-full bg-[#141615] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#2A2E2B]"
+                                >
+                                  <ExternalLink size={12} />
+                                  <span>เปิดใน Safari / Chrome</span>
+                                </button>
+                              )}
+
+                            {launchFallbackReason === "not_opened" &&
+                              (devicePlatform === "ios" ||
+                                devicePlatform === "android") && (
+                                <a
+                                  href={
+                                    buildBankLaunchTarget(
+                                      defaultBank,
+                                      devicePlatform,
+                                    ).fallbackUrl
+                                  }
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 rounded-full bg-[#141615] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#2A2E2B]"
+                                >
+                                  <ExternalLink size={12} />
+                                  <span>
+                                    {devicePlatform === "ios"
+                                      ? "เปิด App Store"
+                                      : "เปิด Play Store"}
+                                  </span>
+                                </a>
+                              )}
+
+                            {qrDataUrl && (
+                              <button
+                                type="button"
+                                onClick={() => void handleDownloadQrCard()}
+                                className="inline-flex items-center gap-1 rounded-full border border-[#E5E8E5] bg-white px-3 py-1.5 text-[11px] font-bold text-[#141615] hover:bg-[#EAECE9]"
+                              >
+                                <Download size={12} />
+                                <span>บันทึก QR</span>
+                              </button>
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void copyToClipboard(
+                                  bill.bankAccountNo ?? bill.promptPayTarget,
+                                  locale === "en"
+                                    ? "Copied!"
+                                    : "คัดลอกเลขบัญชี/พร้อมเพย์แล้ว",
+                                )
+                              }
+                              className="inline-flex items-center gap-1 rounded-full border border-[#E5E8E5] bg-white px-3 py-1.5 text-[11px] font-bold text-[#141615] hover:bg-[#EAECE9]"
+                            >
+                              <Copy size={12} />
+                              <span>
+                                {launchFallbackReason === "in_app"
+                                  ? "คัดลอกเบอร์/เลขบัญชี"
+                                  : "คัดลอกเลขบัญชี/พร้อมเพย์"}
+                              </span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

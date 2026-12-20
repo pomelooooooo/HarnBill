@@ -192,6 +192,24 @@ function allocateLegacyFixedShares(
   return { totalSatang, shares };
 }
 
+async function resolvePaymentChannelId(
+  supabase: ReturnType<typeof createClient>,
+  rule: RecurringRule
+): Promise<string | null> {
+  if (rule.payment_channel_id) {
+    return rule.payment_channel_id;
+  }
+  const { data } = await supabase
+    .from("payment_channels")
+    .select("id")
+    .eq("user_id", rule.owner_id)
+    .order("is_default", { ascending: false })
+    .order("created_at", { ascending: true })
+    .limit(1)
+    .maybeSingle();
+  return data?.id ?? null;
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method !== "POST" && req.method !== "GET") {
     return new Response(JSON.stringify({ error: "Method not allowed" }), {
@@ -244,6 +262,7 @@ Deno.serve(async (req: Request) => {
 
   for (const rule of dueRules) {
     try {
+      const paymentChannelId = await resolvePaymentChannelId(supabase, rule);
       const bundleItems = Array.isArray(rule.items_json) ? rule.items_json : [];
       const participants = Array.isArray(rule.member_shares_json) ? rule.member_shares_json : [];
 
@@ -280,7 +299,7 @@ Deno.serve(async (req: Request) => {
             .insert({
               owner_id: rule.owner_id,
               group_id: rule.group_id,
-              payment_channel_id: rule.payment_channel_id,
+              payment_channel_id: paymentChannelId,
               recurring_rule_id: rule.id,
               title: rule.title,
               description: rule.description,
@@ -374,7 +393,7 @@ Deno.serve(async (req: Request) => {
             .insert({
               owner_id: rule.owner_id,
               group_id: rule.group_id,
-              payment_channel_id: rule.payment_channel_id,
+              payment_channel_id: paymentChannelId,
               recurring_rule_id: rule.id,
               title: rule.title,
               description: draftDescription || null,
@@ -414,7 +433,7 @@ Deno.serve(async (req: Request) => {
           .insert({
             owner_id: rule.owner_id,
             group_id: rule.group_id,
-            payment_channel_id: rule.payment_channel_id,
+            payment_channel_id: paymentChannelId,
             recurring_rule_id: rule.id,
             title: rule.title,
             description: rule.description,
@@ -467,7 +486,7 @@ Deno.serve(async (req: Request) => {
         const { error: draftError } = await supabase.from("bills").insert({
           owner_id: rule.owner_id,
           group_id: rule.group_id,
-          payment_channel_id: rule.payment_channel_id,
+          payment_channel_id: paymentChannelId,
           recurring_rule_id: rule.id,
           title: rule.title,
           description: rule.description,

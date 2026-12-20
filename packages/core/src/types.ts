@@ -100,6 +100,7 @@ export interface BankConfig {
   textOnBrand: '#FFFFFF' | '#0F172A';
   logoFile: string;
   iosUrlScheme: string;
+  iosAppStoreUrl: string;
   androidPackage: string;
   androidIntentUri: string;
   scanGuideTh: string;

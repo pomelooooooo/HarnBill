@@ -3,6 +3,8 @@ import {
   calculateRecurringMonthlyBill,
   calculateSplit,
   detectPromptPayTargetType,
+  isValidPromptPayTarget,
+  normalizePromptPayTarget,
   parseBotSlipQr,
   type BillItemInput,
   type BillParticipantInput,
@@ -113,7 +115,7 @@ export async function sbUpsertChannel(input: {
   isDefault: boolean;
 }): Promise<PaymentChannelRecord> {
   const sb = getSupabaseAdmin()!;
-  const cleanTarget = input.target.replace(/\D/g, "");
+  const cleanTarget = normalizePromptPayTarget(input.target);
 
   if (input.isDefault) {
     await sb
@@ -252,6 +254,44 @@ async function hydrateBills(
     channelMap.set(String(ch.id), ch as Record<string, unknown>);
   }
 
+  const missingChannelOwnerIds = Array.from(
+    new Set(
+      billRows
+        .filter(
+          (b) =>
+            !b.payment_channel_id ||
+            !channelMap.has(String(b.payment_channel_id)),
+        )
+        .map((b) => String(b.owner_id))
+        .filter(Boolean),
+    ),
+  );
+
+  const fallbackChannelByOwner = new Map<string, Record<string, unknown>>();
+  if (missingChannelOwnerIds.length > 0) {
+    const { data: fallbackChannels } = await sb
+      .from("payment_channels")
+      .select("*")
+      .in("user_id", missingChannelOwnerIds)
+      .order("is_default", { ascending: false })
+      .order("created_at", { ascending: true });
+
+    for (const rawCh of fallbackChannels ?? []) {
+      const ch = rawCh as Record<string, unknown>;
+      const uid = String(ch.user_id ?? "");
+      if (!uid) continue;
+      const existing = fallbackChannelByOwner.get(uid);
+      if (!existing) {
+        fallbackChannelByOwner.set(uid, ch);
+      } else if (
+        !isValidPromptPayTarget(String(existing.target_value ?? "")) &&
+        isValidPromptPayTarget(String(ch.target_value ?? ""))
+      ) {
+        fallbackChannelByOwner.set(uid, ch);
+      }
+    }
+  }
+
   const ownerMap = new Map<string, string>();
   for (const p of ownersRes.data ?? []) {
     ownerMap.set(String(p.id), String(p.display_name ?? "Host"));
@@ -304,9 +344,10 @@ async function hydrateBills(
   return billRows.map((b) => {
     const billId = String(b.id);
     const ownerId = String(b.owner_id);
-    const ch = b.payment_channel_id
-      ? channelMap.get(String(b.payment_channel_id))
-      : undefined;
+    const ch =
+      (b.payment_channel_id
+        ? channelMap.get(String(b.payment_channel_id))
+        : undefined) ?? fallbackChannelByOwner.get(ownerId);
 
     const billShares: BillShareRecord[] = (sharesRes.data ?? [])
       .filter((s) => String(s.bill_id) === billId)
@@ -357,10 +398,16 @@ async function hydrateBills(
       mode: (b.split_mode as BillRecord["mode"]) || "EQUAL",
       status: mapDbBillStatusToTs(String(b.status ?? "OPEN")),
       groupToken: billId,
-      paymentChannelId: String(b.payment_channel_id ?? ""),
+      paymentChannelId: String(b.payment_channel_id ?? ch?.id ?? ""),
       promptPayTarget: String(ch?.target_value ?? ""),
       payeeName: String(ch?.account_name ?? ownerMap.get(ownerId) ?? "Host"),
       bankCode: (ch?.bank_code as ThaiBankCode) || "KBANK",
+      bankAccountNo:
+        ch &&
+        (String(ch.channel_type ?? "") === "BANK_ACCOUNT" ||
+          !isValidPromptPayTarget(String(ch.target_value ?? "")))
+          ? String(ch.target_value ?? "")
+          : undefined,
       subtotalSatang: Number(b.subtotal_satang ?? 0),
       discountSatang: Number(b.discount_satang ?? 0),
       serviceChargePercent: Math.round(Number(b.service_charge_bps ?? 0) / 100),
@@ -1858,10 +1905,18 @@ export async function sbCreateRecurringRule(
     0,
   );
 
-  const channelId =
+  let channelId: string | null =
     input.paymentChannelId && isUuid(input.paymentChannelId)
       ? input.paymentChannelId
       : null;
+
+  if (!channelId) {
+    const channels = await sbListChannelsForUser(input.ownerUserId);
+    const promptPayChannel = channels.find((c) =>
+      isValidPromptPayTarget(c.target),
+    );
+    channelId = promptPayChannel?.id ?? channels[0]?.id ?? null;
+  }
 
   const { data, error } = await sb
     .from("recurring_rules")
@@ -1907,10 +1962,8 @@ export async function sbUpdateRecurringRule(
   if (patch.dayOfMonth !== undefined) {
     dbPatch.day_of_month = Math.min(Math.max(patch.dayOfMonth, 1), 31);
   }
-  if (patch.paymentChannelId !== undefined) {
-    dbPatch.payment_channel_id = isUuid(patch.paymentChannelId)
-      ? patch.paymentChannelId
-      : null;
+  if (patch.paymentChannelId !== undefined && isUuid(patch.paymentChannelId)) {
+    dbPatch.payment_channel_id = patch.paymentChannelId;
   }
   if (patch.participants !== undefined) {
     dbPatch.member_shares_json = patch.participants;

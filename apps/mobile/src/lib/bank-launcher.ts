@@ -67,7 +67,9 @@ export async function executeOneTapPay(
   // 4. Launch Thai bank app with graceful fallback alert
   let openedBankApp = false;
   try {
-    const supported = await Linking.canOpenURL(target.primaryUrl);
+    const supported = target.primaryUrl
+      ? await Linking.canOpenURL(target.primaryUrl)
+      : false;
     if (supported) {
       await Linking.openURL(target.primaryUrl);
       openedBankApp = true;
@@ -77,10 +79,11 @@ export async function executeOneTapPay(
         `${savedToPhotos ? 'บันทึก QR ลงอัลบั้มรูปแล้ว\n' : ''}คัดลอกยอด ${amountText} บาทแล้ว (PromptPay: ${promptPayTarget})\n\nคำแนะนำ: ${target.scanGuideTh}`,
         [
           { text: 'ปิด', style: 'cancel' },
-          ...(Platform.OS === 'android'
+          ...(target.fallbackUrl.startsWith('https://')
             ? [
                 {
-                  text: 'เปิด Play Store',
+                  text:
+                    Platform.OS === 'ios' ? 'เปิด App Store' : 'เปิด Play Store',
                   onPress: () => {
                     void Linking.openURL(target.fallbackUrl);
                   },

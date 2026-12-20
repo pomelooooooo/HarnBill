@@ -36,7 +36,9 @@ import {
   buildNudgeMessage,
   calculateRecurringMonthlyBill,
   formatThb,
+  isValidPromptPayTarget,
   maskAccountDisplay,
+  parsePromptPayPayload,
   type BillCategoryId,
   type FriendRecord,
   type NudgeTone,
@@ -1382,19 +1384,49 @@ export function HostDashboard({
     reader.onload = () => {
       const img = new Image();
       img.onload = () => {
-        const canvas = document.createElement("canvas");
-        canvas.width = img.width;
-        canvas.height = img.height;
-        const ctx = canvas.getContext("2d");
-        if (!ctx) return;
-        ctx.drawImage(img, 0, 0);
-        const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-        const code = jsQR(imageData.data, imageData.width, imageData.height);
-        if (code?.data) {
-          const digits = code.data.match(/0066\d{9}/)?.[0];
+        let decoded: string | null = null;
+        for (const maxDim of [1200, 600]) {
+          const canvas = document.createElement("canvas");
+          const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+          canvas.width = Math.max(1, Math.round(img.width * scale));
+          canvas.height = Math.max(1, Math.round(img.height * scale));
+          const ctx = canvas.getContext("2d");
+          if (!ctx) continue;
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          const code = jsQR(imageData.data, imageData.width, imageData.height, {
+            inversionAttempts: "attemptBoth",
+          });
+          if (code?.data) {
+            decoded = code.data;
+            break;
+          }
+        }
+
+        if (decoded) {
+          const parsed = parsePromptPayPayload(decoded);
+          if (parsed.valid && parsed.target) {
+            setChTarget(parsed.target);
+            if (!chLabel.trim()) {
+              setChLabel(`PromptPay ${chBankCode} (My QR)`);
+            }
+            if (!chPayeeName.trim() && parsed.payeeName) {
+              setChPayeeName(parsed.payeeName);
+            }
+            showToast(
+              locale === "en"
+                ? "PromptPay number extracted from My QR!"
+                : "ดึงเบอร์ PromptPay จาก My QR สำเร็จ!",
+            );
+            return;
+          }
+
+          const digits = decoded.match(/0066\d{9}/)?.[0];
           if (digits) {
             setChTarget(`0${digits.slice(4)}`);
-            setChLabel(`PromptPay ${chBankCode} (My QR)`);
+            if (!chLabel.trim()) {
+              setChLabel(`PromptPay ${chBankCode} (My QR)`);
+            }
             showToast(
               locale === "en"
                 ? "PromptPay number extracted from My QR!"
@@ -3137,6 +3169,29 @@ export function HostDashboard({
                   placeholder={t("prof.promptPayPh")}
                   className="w-full rounded-xl border border-[#E5E8E5] px-3 py-2 text-xs focus:border-[#2EA63A] focus:outline-none"
                 />
+                {chTarget.trim().length > 0 && (
+                  <p
+                    className={`text-[11px] font-medium ${
+                      isValidPromptPayTarget(chTarget)
+                        ? "text-[#228B2E]"
+                        : chTarget.replace(/\D/g, "").length >= 10
+                          ? "text-amber-700"
+                          : "text-[#5A625B]"
+                    }`}
+                  >
+                    {isValidPromptPayTarget(chTarget)
+                      ? locale === "en"
+                        ? "✓ Valid PromptPay — auto-generates PromptPay QR"
+                        : "✓ เบอร์/รหัสพร้อมเพย์ถูกต้อง — สร้าง PromptPay QR อัตโนมัติ"
+                      : chTarget.replace(/\D/g, "").length >= 10
+                        ? locale === "en"
+                          ? "⚠ Bank account number — bills will show copyable account info instead of PromptPay QR"
+                          : "⚠ เลขบัญชีธนาคาร (ไม่ใช่พร้อมเพย์) — หน้าจ่ายเงินจะแสดงเลขบัญชีให้คัดลอกแทนรูป PromptPay QR"
+                        : locale === "en"
+                          ? "Enter 10-digit mobile (0xx...), 13-digit National ID, or 15-digit e-Wallet"
+                          : "กรอกเบอร์มือถือ 10 หลัก (0xx...), เลขบัตรประชาชน 13 หลัก หรือ e-Wallet 15 หลัก"}
+                  </p>
+                )}
                 <div className="grid grid-cols-2 gap-2">
                   <input
                     type="text"

@@ -25,19 +25,31 @@ describe('banks', () => {
       expect(bank).toBeDefined();
       expect(bank.brandColor).toMatch(/^#[0-9A-Fa-f]{6}$/);
       expect(bank.iosUrlScheme).toContain('://');
+      expect(bank.iosAppStoreUrl).toMatch(/^https:\/\/apps\.apple\.com\//);
       expect(bank.androidPackage.length).toBeGreaterThan(3);
       expect(bank.androidIntentUri).toContain('intent://');
       expect(bank.scanGuideTh.length).toBeGreaterThan(5);
     }
+
+    expect(BANK_REGISTRY.TTB.androidPackage).toBe('com.ttbbank.oneapp');
+    expect(BANK_REGISTRY.GSB.androidPackage).toBe('com.mobilife.gsb.mymo');
+    expect(BANK_REGISTRY.KTB.iosUrlScheme).toBe('ktbnext://');
+    expect(BANK_REGISTRY.BAY.iosUrlScheme).toBe('krungsri-kma://');
+    expect(BANK_REGISTRY.TRUEMONEY.iosUrlScheme).toBe('ascendmoney://');
   });
 
   it('builds platform-specific launch targets', () => {
     const iosTarget = buildBankLaunchTarget('KBANK', 'ios');
     expect(iosTarget.primaryUrl).toBe('kplus://');
+    expect(iosTarget.fallbackUrl).toContain('apps.apple.com');
     expect(iosTarget.bank.code).toBe('KBANK');
 
     const androidTarget = buildBankLaunchTarget('SCB', 'android');
     expect(androidTarget.primaryUrl).toBe(getBankConfig('SCB').androidIntentUri);
     expect(androidTarget.fallbackUrl).toContain('play.google.com');
+
+    const webTarget = buildBankLaunchTarget('KBANK', 'web');
+    expect(webTarget.primaryUrl).toBe('');
+    expect(webTarget.fallbackUrl).toContain('apps.apple.com');
   });
 });

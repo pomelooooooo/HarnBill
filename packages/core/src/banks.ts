@@ -10,6 +10,7 @@ export const THAI_BANKS: readonly BankConfig[] = [
     textOnBrand: '#FFFFFF',
     logoFile: 'kbank.png',
     iosUrlScheme: 'kplus://',
+    iosAppStoreUrl: 'https://apps.apple.com/th/app/k-plus/id361170631',
     androidPackage: 'com.kasikorn.retail.mbanking.wap',
     androidIntentUri:
       'intent://#Intent;scheme=kplus;package=com.kasikorn.retail.mbanking.wap;end',
@@ -24,6 +25,7 @@ export const THAI_BANKS: readonly BankConfig[] = [
     textOnBrand: '#FFFFFF',
     logoFile: 'scb.png',
     iosUrlScheme: 'scbeasy://',
+    iosAppStoreUrl: 'https://apps.apple.com/th/app/scb-easy/id568388474',
     androidPackage: 'com.scb.phone',
     androidIntentUri: 'intent://#Intent;scheme=scbeasy;package=com.scb.phone;end',
     scanGuideTh: 'เปิด SCB EASY > กด "สแกนจ่าย" > เลือกรูป QR จากคลังภาพ',
@@ -37,6 +39,7 @@ export const THAI_BANKS: readonly BankConfig[] = [
     textOnBrand: '#FFFFFF',
     logoFile: 'make.png',
     iosUrlScheme: 'makebykbank://',
+    iosAppStoreUrl: 'https://apps.apple.com/th/app/make-by-kbank/id1496532821',
     androidPackage: 'com.kasikornbank.make',
     androidIntentUri:
       'intent://#Intent;scheme=makebykbank;package=com.kasikornbank.make;end',
@@ -50,10 +53,11 @@ export const THAI_BANKS: readonly BankConfig[] = [
     brandColor: '#00A3E0',
     textOnBrand: '#FFFFFF',
     logoFile: 'ktb.png',
-    iosUrlScheme: 'krungthainext://',
+    iosUrlScheme: 'ktbnext://',
+    iosAppStoreUrl: 'https://apps.apple.com/th/app/krungthai-next/id436753378',
     androidPackage: 'ktbcs.netbank',
     androidIntentUri:
-      'intent://#Intent;scheme=krungthainext;package=ktbcs.netbank;end',
+      'intent://#Intent;scheme=ktbnext;package=ktbcs.netbank;end',
     scanGuideTh: 'เปิด Krungthai NEXT > กด "สแกน" > เลือกรูป QR จากอัลบั้ม',
   },
   {
@@ -64,9 +68,10 @@ export const THAI_BANKS: readonly BankConfig[] = [
     brandColor: '#FEC43B',
     textOnBrand: '#0F172A',
     logoFile: 'bay.png',
-    iosUrlScheme: 'kma://',
+    iosUrlScheme: 'krungsri-kma://',
+    iosAppStoreUrl: 'https://apps.apple.com/th/app/krungsri/id571873195',
     androidPackage: 'com.krungsri.kma',
-    androidIntentUri: 'intent://#Intent;scheme=kma;package=com.krungsri.kma;end',
+    androidIntentUri: 'intent://#Intent;scheme=krungsri-kma;package=com.krungsri.kma;end',
     scanGuideTh: 'เปิด KMA > กด "สแกน QR" > เลือกรูป QR จากคลังภาพ',
   },
   {
@@ -78,6 +83,7 @@ export const THAI_BANKS: readonly BankConfig[] = [
     textOnBrand: '#FFFFFF',
     logoFile: 'bbl.png',
     iosUrlScheme: 'bualuangmbanking://',
+    iosAppStoreUrl: 'https://apps.apple.com/th/app/bangkok-bank-mobile-banking/id660238716',
     androidPackage: 'com.bbl.mobilebanking',
     androidIntentUri:
       'intent://#Intent;scheme=bualuangmbanking;package=com.bbl.mobilebanking;end',
@@ -92,9 +98,10 @@ export const THAI_BANKS: readonly BankConfig[] = [
     textOnBrand: '#FFFFFF',
     logoFile: 'ttb.png',
     iosUrlScheme: 'ttbtouch://',
-    androidPackage: 'com.tmbbank.touch',
+    iosAppStoreUrl: 'https://apps.apple.com/th/app/ttb-touch/id884079963',
+    androidPackage: 'com.ttbbank.oneapp',
     androidIntentUri:
-      'intent://#Intent;scheme=ttbtouch;package=com.tmbbank.touch;end',
+      'intent://#Intent;scheme=ttbtouch;package=com.ttbbank.oneapp;end',
     scanGuideTh: 'เปิด ttb touch > กด "สแกน QR" > เลือกรูป QR จากอัลบั้ม',
   },
   {
@@ -106,8 +113,9 @@ export const THAI_BANKS: readonly BankConfig[] = [
     textOnBrand: '#FFFFFF',
     logoFile: 'gsb.png',
     iosUrlScheme: 'mymo://',
-    androidPackage: 'com.gsb.mymo',
-    androidIntentUri: 'intent://#Intent;scheme=mymo;package=com.gsb.mymo;end',
+    iosAppStoreUrl: 'https://apps.apple.com/th/app/mymo-by-gsb-mobile-banking/id987047466',
+    androidPackage: 'com.mobilife.gsb.mymo',
+    androidIntentUri: 'intent://#Intent;scheme=mymo;package=com.mobilife.gsb.mymo;end',
     scanGuideTh: 'เปิด MyMo > กด "สแกนจ่าย" > เลือกรูป QR จากอัลบั้ม',
   },
   {
@@ -118,10 +126,11 @@ export const THAI_BANKS: readonly BankConfig[] = [
     brandColor: '#FF6B00',
     textOnBrand: '#FFFFFF',
     logoFile: 'truemoney.png',
-    iosUrlScheme: 'truemoney://',
+    iosUrlScheme: 'ascendmoney://',
+    iosAppStoreUrl: 'https://apps.apple.com/th/app/truemoney/id663885752',
     androidPackage: 'th.co.truemoney.wallet',
     androidIntentUri:
-      'intent://#Intent;scheme=truemoney;package=th.co.truemoney.wallet;end',
+      'intent://#Intent;scheme=ascendmoney;package=th.co.truemoney.wallet;end',
     scanGuideTh: 'เปิด TrueMoney > กด "สแกน" > เลือกรูป PromptPay QR จากอัลบั้ม',
   },
 ] as const;
@@ -160,11 +169,21 @@ export function buildBankLaunchTarget(
     };
   }
 
+  if (platform === 'web') {
+    return {
+      bank,
+      platform,
+      primaryUrl: '',
+      fallbackUrl: bank.iosAppStoreUrl,
+      scanGuideTh: bank.scanGuideTh,
+    };
+  }
+
   return {
     bank,
     platform,
     primaryUrl: bank.iosUrlScheme,
-    fallbackUrl: bank.iosUrlScheme,
+    fallbackUrl: bank.iosAppStoreUrl,
     scanGuideTh: bank.scanGuideTh,
   };
 }

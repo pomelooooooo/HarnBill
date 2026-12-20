@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isValidPromptPayTarget, normalizePromptPayTarget } from './promptpay';
 
 export const SplitModeSchema = z.enum(['EQUAL', 'ITEMIZED', 'CUSTOM']);
 
@@ -22,12 +23,22 @@ export const ShareStatusSchema = z.enum(['UNPAID', 'PENDING_VERIFY', 'PAID']);
 
 export const PromptPayTargetSchema = z
   .string()
-  .transform((val) => val.replace(/\D/g, ''))
+  .transform((val) => normalizePromptPayTarget(val))
+  .refine((digits) => isValidPromptPayTarget(digits), {
+    message:
+      'PromptPay target must be a 10-digit mobile number starting with 0, 13-digit National ID, or 15-digit e-Wallet ID',
+  });
+
+export const PaymentTargetSchema = z
+  .string()
+  .transform((val) => normalizePromptPayTarget(val))
   .refine(
-    (digits) => digits.length === 10 || digits.length === 13 || digits.length === 15,
+    (digits) =>
+      isValidPromptPayTarget(digits) ||
+      (digits.length >= 10 && digits.length <= 15),
     {
       message:
-        'PromptPay target must be a 10-digit mobile number, 13-digit National ID, or 15-digit e-Wallet ID',
+        'Payment target must be a valid PromptPay target or 10-15 digit bank account number',
     },
   );
 
@@ -80,7 +91,7 @@ export const SlipVerifyRequestSchema = z.object({
 export const CreateBillRequestSchema = z.object({
   title: z.string().min(1).max(120),
   mode: SplitModeSchema,
-  promptPayTarget: PromptPayTargetSchema,
+  promptPayTarget: PaymentTargetSchema,
   payeeName: z.string().min(1).max(80).optional(),
   participants: z.array(BillParticipantInputSchema).min(1),
   totalSatang: z.number().int().nonnegative().optional(),
