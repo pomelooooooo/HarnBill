@@ -1072,20 +1072,26 @@ export function HostDashboard({
     setDraftItems((prev) =>
       prev.map((item) => {
         if (item.id !== itemId) return item;
-        const curr = resolveItemAssigneeNames(item, selectedFriends);
-        let next: string[];
-        if (curr.includes(friendName)) {
-          if (curr.length <= 1) return item;
-          next = curr.filter((n) => n !== friendName);
-        } else {
-          next = [...curr, friendName];
+        const valid =
+          item.assigneeNames === undefined
+            ? []
+            : item.assigneeNames.filter((n) => selectedFriends.includes(n));
+        if (valid.length === 0) {
+          return {
+            ...item,
+            assigneeNames: [friendName],
+          };
         }
-        const isAll =
-          next.length === selectedFriends.length &&
-          selectedFriends.every((n) => next.includes(n));
+        let next: string[];
+        if (valid.includes(friendName)) {
+          if (valid.length <= 1) return item;
+          next = valid.filter((n) => n !== friendName);
+        } else {
+          next = [...valid, friendName];
+        }
         return {
           ...item,
-          assigneeNames: isAll ? undefined : next,
+          assigneeNames: next,
         };
       }),
     );
@@ -2801,14 +2807,18 @@ export function HostDashboard({
                     const lineTotalSatang =
                       Math.round(Math.max(0, Number(item.priceBaht) || 0) * 100) *
                       qty;
-                    const assignedNames = resolveItemAssigneeNames(
-                      item,
-                      selectedFriends,
-                    );
+                    const validAssignedNames =
+                      item.assigneeNames === undefined
+                        ? []
+                        : item.assigneeNames.filter((n) =>
+                            selectedFriends.includes(n),
+                          );
                     const isEveryone =
                       item.assigneeNames === undefined ||
-                      (assignedNames.length === selectedFriends.length &&
-                        selectedFriends.every((n) => assignedNames.includes(n)));
+                      validAssignedNames.length === 0;
+                    const assignedNames = isEveryone
+                      ? selectedFriends
+                      : validAssignedNames;
 
                     return (
                       <div

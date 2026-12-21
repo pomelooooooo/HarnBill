@@ -139,18 +139,26 @@ export default function CreateBillScreen() {
     setItems((prev) =>
       prev.map((it) => {
         if (it.id !== itemId) return it;
-        const current = resolveItemAssignees(it, selectedFriends);
-        const exists = current.includes(friendName);
-        if (exists && current.length <= 1) return it;
+        const valid =
+          it.assigneeNames === undefined
+            ? []
+            : it.assigneeNames.filter((name) =>
+                selectedFriends.includes(name),
+              );
+        if (valid.length === 0) {
+          return {
+            ...it,
+            assigneeNames: [friendName],
+          };
+        }
+        const exists = valid.includes(friendName);
+        if (exists && valid.length <= 1) return it;
         const next = exists
-          ? current.filter((n) => n !== friendName)
-          : [...current, friendName];
-        const allSelected =
-          selectedFriends.length > 0 &&
-          selectedFriends.every((name) => next.includes(name));
+          ? valid.filter((n) => n !== friendName)
+          : [...valid, friendName];
         return {
           ...it,
-          assigneeNames: allSelected ? undefined : next,
+          assigneeNames: next,
         };
       }),
     );
@@ -553,10 +561,14 @@ export default function CreateBillScreen() {
             {items.map((it, idx) => {
               const qty = Math.max(1, Math.trunc(it.quantity) || 1);
               const lineSatang = bahtToSatang(Number(it.priceBaht) || 0) * qty;
-              const assigned = resolveItemAssignees(it, selectedFriends);
+              const validAssigned =
+                it.assigneeNames === undefined
+                  ? []
+                  : it.assigneeNames.filter((name) =>
+                      selectedFriends.includes(name),
+                    );
               const allAssigned =
-                selectedFriends.length > 0 &&
-                selectedFriends.every((name) => assigned.includes(name));
+                it.assigneeNames === undefined || validAssigned.length === 0;
 
               return (
                 <View key={it.id} style={styles.itemCard}>
@@ -676,7 +688,8 @@ export default function CreateBillScreen() {
                         </Text>
                       </Pressable>
                       {selectedFriends.map((friendName) => {
-                        const isSelected = assigned.includes(friendName);
+                        const isSelected =
+                          !allAssigned && validAssigned.includes(friendName);
                         return (
                           <Pressable
                             key={friendName}
