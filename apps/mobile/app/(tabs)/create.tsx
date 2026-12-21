@@ -15,9 +15,11 @@ import {
   Camera,
   Check,
   Image as ImageIcon,
+  Minus,
   Plus,
   QrCode,
   Receipt,
+  Trash2,
   Users,
   X,
 } from 'lucide-react-native';
@@ -53,6 +55,8 @@ interface DraftItem {
   name: string;
   priceBaht: string;
   quantity: number;
+  /** Display names assigned to this item; undefined means all selectedFriends */
+  assigneeNames?: string[];
 }
 
 export default function CreateBillScreen() {
@@ -120,18 +124,70 @@ export default function CreateBillScreen() {
     }));
   }, [selectedFriends]);
 
+  const resolveItemAssignees = (
+    item: DraftItem,
+    friendsList: string[],
+  ): string[] => {
+    if (item.assigneeNames === undefined) return friendsList;
+    const filtered = item.assigneeNames.filter((name) =>
+      friendsList.includes(name),
+    );
+    return filtered.length > 0 ? filtered : friendsList;
+  };
+
+  const toggleItemAssignee = (itemId: string, friendName: string) => {
+    setItems((prev) =>
+      prev.map((it) => {
+        if (it.id !== itemId) return it;
+        const current = resolveItemAssignees(it, selectedFriends);
+        const exists = current.includes(friendName);
+        if (exists && current.length <= 1) return it;
+        const next = exists
+          ? current.filter((n) => n !== friendName)
+          : [...current, friendName];
+        const allSelected =
+          selectedFriends.length > 0 &&
+          selectedFriends.every((name) => next.includes(name));
+        return {
+          ...it,
+          assigneeNames: allSelected ? undefined : next,
+        };
+      }),
+    );
+  };
+
+  const stepItemQty = (itemId: string, delta: number) => {
+    setItems((prev) =>
+      prev.map((it) =>
+        it.id === itemId
+          ? {
+              ...it,
+              quantity: Math.max(1, (Math.trunc(it.quantity) || 1) + delta),
+            }
+          : it,
+      ),
+    );
+  };
+
   const parsedItems: BillItemInput[] = useMemo(() => {
     const allIds = participants.map((p) => p.id);
+    const nameToId = new Map(participants.map((p) => [p.name, p.id]));
     return items
       .filter((it) => it.name.trim() && Number(it.priceBaht) >= 0)
-      .map((it) => ({
-        id: it.id,
-        name: it.name.trim(),
-        priceSatang: bahtToSatang(Number(it.priceBaht) || 0),
-        quantity: it.quantity,
-        assigneeIds: allIds,
-      }));
-  }, [items, participants]);
+      .map((it) => {
+        const assignedNames = resolveItemAssignees(it, selectedFriends);
+        const mappedIds = assignedNames
+          .map((name) => nameToId.get(name))
+          .filter((id): id is string => Boolean(id));
+        return {
+          id: it.id,
+          name: it.name.trim(),
+          priceSatang: bahtToSatang(Number(it.priceBaht) || 0),
+          quantity: it.quantity,
+          assigneeIds: mappedIds.length > 0 ? mappedIds : allIds,
+        };
+      });
+  }, [items, participants, selectedFriends]);
 
   const splitPreview = useMemo(() => {
     try {
@@ -386,12 +442,15 @@ export default function CreateBillScreen() {
             );
           })}
         </View>
-        <TextInput
-          value={title}
-          onChangeText={setTitle}
-          placeholder="ชื่อบิล (แก้ได้ถ้าต้องการ)"
-          style={styles.inputSmall}
-        />
+        <View style={styles.fieldGroup}>
+          <Text style={styles.inputLabel}>ชื่อบิล / รายการ</Text>
+          <TextInput
+            value={title}
+            onChangeText={setTitle}
+            placeholder="ชื่อบิล (แก้ได้ถ้าต้องการ)"
+            style={styles.inputSmall}
+          />
+        </View>
       </View>
 
       {/* Mode + Amount */}
@@ -413,7 +472,19 @@ export default function CreateBillScreen() {
             </Text>
           </Pressable>
           <Pressable
-            onPress={() => setMode('ITEMIZED')}
+            onPress={() => {
+              setMode('ITEMIZED');
+              if (items.length === 0) {
+                setItems([
+                  {
+                    id: 'item-1',
+                    name: 'เมนูอาหารกลาง',
+                    priceBaht: '100',
+                    quantity: 1,
+                  },
+                ]);
+              }
+            }}
             style={[
               styles.modeChip,
               mode === 'ITEMIZED' && styles.modeChipActive,
@@ -435,51 +506,211 @@ export default function CreateBillScreen() {
         </View>
 
         {mode === 'EQUAL' ? (
-          <View style={styles.amountWrap}>
-            <Text style={styles.bahtPrefix}>฿</Text>
-            <TextInput
-              value={totalBaht}
-              onChangeText={setTotalBaht}
-              keyboardType="decimal-pad"
-              placeholder="0.00"
-              style={styles.amountInput}
-            />
+          <View style={styles.fieldGroup}>
+            <Text style={styles.inputLabel}>ยอดรวมทั้งหมด (บาท)</Text>
+            <View style={styles.amountWrap}>
+              <Text style={styles.bahtPrefix}>฿</Text>
+              <TextInput
+                value={totalBaht}
+                onChangeText={setTotalBaht}
+                keyboardType="decimal-pad"
+                placeholder="0.00"
+                style={styles.amountInput}
+              />
+            </View>
           </View>
         ) : (
           <View style={styles.itemsBox}>
-            <View style={styles.taxChipRow}>
-              {TAX_SC_PRESETS.map((preset) => {
-                const active =
-                  serviceChargePct === preset.sc && vatPct === preset.vat;
-                return (
-                  <Pressable
-                    key={preset.id}
-                    onPress={() => {
-                      setServiceChargePct(preset.sc);
-                      setVatPct(preset.vat);
-                    }}
-                    style={[styles.taxChip, active && styles.taxChipActive]}
-                  >
-                    <Text
-                      style={[
-                        styles.taxChipText,
-                        active && styles.taxChipTextActive,
-                      ]}
+            <View style={styles.fieldGroup}>
+              <Text style={styles.inputLabel}>ค่าบริการ / ภาษี (SC / VAT)</Text>
+              <View style={styles.taxChipRow}>
+                {TAX_SC_PRESETS.map((preset) => {
+                  const active =
+                    serviceChargePct === preset.sc && vatPct === preset.vat;
+                  return (
+                    <Pressable
+                      key={preset.id}
+                      onPress={() => {
+                        setServiceChargePct(preset.sc);
+                        setVatPct(preset.vat);
+                      }}
+                      style={[styles.taxChip, active && styles.taxChipActive]}
                     >
-                      {preset.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-            {items.map((it) => (
-              <View key={it.id} style={styles.itemRow}>
-                <Text style={styles.itemName} numberOfLines={1}>
-                  {it.name} x{it.quantity}
-                </Text>
-                <Text style={styles.itemPrice}>฿{it.priceBaht}</Text>
+                      <Text
+                        style={[
+                          styles.taxChipText,
+                          active && styles.taxChipTextActive,
+                        ]}
+                      >
+                        {preset.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
               </View>
-            ))}
+            </View>
+
+            {items.map((it, idx) => {
+              const qty = Math.max(1, Math.trunc(it.quantity) || 1);
+              const lineSatang = bahtToSatang(Number(it.priceBaht) || 0) * qty;
+              const assigned = resolveItemAssignees(it, selectedFriends);
+              const allAssigned =
+                selectedFriends.length > 0 &&
+                selectedFriends.every((name) => assigned.includes(name));
+
+              return (
+                <View key={it.id} style={styles.itemCard}>
+                  <View style={styles.itemCardHeader}>
+                    <Text style={styles.itemCardTitle}>เมนูที่ {idx + 1}</Text>
+                    <View style={styles.itemCardHeaderRight}>
+                      <Text style={styles.itemLineTotal}>
+                        {formatThb(lineSatang)}
+                      </Text>
+                      {items.length > 1 && (
+                        <Pressable
+                          onPress={() =>
+                            setItems((prev) =>
+                              prev.filter((x) => x.id !== it.id),
+                            )
+                          }
+                          hitSlop={8}
+                          style={styles.deleteItemBtn}
+                        >
+                          <Trash2 size={14} color="#EF4444" />
+                        </Pressable>
+                      )}
+                    </View>
+                  </View>
+
+                  <View style={styles.fieldGroup}>
+                    <Text style={styles.inputLabel}>ชื่อเมนู / รายการอาหาร</Text>
+                    <TextInput
+                      value={it.name}
+                      onChangeText={(text) =>
+                        setItems((prev) =>
+                          prev.map((x) =>
+                            x.id === it.id ? { ...x, name: text } : x,
+                          ),
+                        )
+                      }
+                      placeholder="เช่น หมูสามชั้นสไลซ์"
+                      style={styles.inputSmall}
+                    />
+                  </View>
+
+                  <View style={styles.itemMetricsRow}>
+                    <View style={[styles.fieldGroup, { flex: 1 }]}>
+                      <Text style={styles.inputLabel}>ราคาต่อหน่วย (฿)</Text>
+                      <TextInput
+                        value={it.priceBaht}
+                        onChangeText={(text) =>
+                          setItems((prev) =>
+                            prev.map((x) =>
+                              x.id === it.id ? { ...x, priceBaht: text } : x,
+                            ),
+                          )
+                        }
+                        keyboardType="decimal-pad"
+                        placeholder="0.00"
+                        style={styles.inputSmall}
+                      />
+                    </View>
+
+                    <View style={styles.fieldGroup}>
+                      <Text style={styles.inputLabel}>จำนวน</Text>
+                      <View style={styles.stepperWrap}>
+                        <Pressable
+                          onPress={() => stepItemQty(it.id, -1)}
+                          style={[
+                            styles.stepperBtn,
+                            qty <= 1 && styles.stepperBtnDisabled,
+                          ]}
+                          disabled={qty <= 1}
+                        >
+                          <Minus
+                            size={14}
+                            color={qty <= 1 ? '#CBD5E1' : '#0F172A'}
+                          />
+                        </Pressable>
+                        <Text style={styles.stepperValue}>{qty}</Text>
+                        <Pressable
+                          onPress={() => stepItemQty(it.id, 1)}
+                          style={styles.stepperBtn}
+                        >
+                          <Plus size={14} color="#0F172A" />
+                        </Pressable>
+                      </View>
+                    </View>
+                  </View>
+
+                  <View style={styles.fieldGroup}>
+                    <Text style={styles.inputLabel}>
+                      ผู้ร่วมหารเมนูนี้ (เลือกได้หลายคน)
+                    </Text>
+                    <View style={styles.assigneeWrap}>
+                      <Pressable
+                        onPress={() =>
+                          setItems((prev) =>
+                            prev.map((x) =>
+                              x.id === it.id
+                                ? { ...x, assigneeNames: undefined }
+                                : x,
+                            ),
+                          )
+                        }
+                        style={[
+                          styles.assigneeChip,
+                          allAssigned && styles.assigneeChipActive,
+                        ]}
+                      >
+                        {allAssigned && (
+                          <Check size={11} color="#0F766E" strokeWidth={3} />
+                        )}
+                        <Text
+                          style={[
+                            styles.assigneeChipText,
+                            allAssigned && styles.assigneeChipTextActive,
+                          ]}
+                        >
+                          ทุกคน
+                        </Text>
+                      </Pressable>
+                      {selectedFriends.map((friendName) => {
+                        const isSelected = assigned.includes(friendName);
+                        return (
+                          <Pressable
+                            key={friendName}
+                            onPress={() =>
+                              toggleItemAssignee(it.id, friendName)
+                            }
+                            style={[
+                              styles.assigneeChip,
+                              isSelected && styles.assigneeChipActive,
+                            ]}
+                          >
+                            {isSelected && (
+                              <Check
+                                size={11}
+                                color="#0F766E"
+                                strokeWidth={3}
+                              />
+                            )}
+                            <Text
+                              style={[
+                                styles.assigneeChipText,
+                                isSelected && styles.assigneeChipTextActive,
+                              ]}
+                            >
+                              {friendName}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  </View>
+                </View>
+              );
+            })}
             <Pressable
               onPress={() =>
                 setItems((prev) => [
@@ -724,6 +955,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   catLabel: { fontSize: 10, fontWeight: '700', color: '#334155' },
+  fieldGroup: { gap: 4 },
+  inputLabel: { fontSize: 11, fontWeight: '700', color: '#475569' },
   inputSmall: {
     backgroundColor: '#F8FAFC',
     borderWidth: 1,
@@ -765,7 +998,7 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: '#0F172A',
   },
-  itemsBox: { gap: 8 },
+  itemsBox: { gap: 10 },
   taxChipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   taxChip: {
     paddingHorizontal: 10,
@@ -776,15 +1009,69 @@ const styles = StyleSheet.create({
   taxChipActive: { backgroundColor: '#0F172A' },
   taxChipText: { fontSize: 11, fontWeight: '700', color: '#475569' },
   taxChipTextActive: { color: '#FFFFFF' },
-  itemRow: {
+  itemCard: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 14,
+    padding: 12,
+    gap: 10,
+  },
+  itemCardHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    paddingVertical: 6,
-    borderBottomWidth: 1,
-    borderBottomColor: '#F1F5F9',
+    alignItems: 'center',
   },
-  itemName: { fontSize: 13, color: '#1E293B', flex: 1 },
-  itemPrice: { fontSize: 13, fontWeight: '700', color: '#0F172A' },
+  itemCardTitle: { fontSize: 12, fontWeight: '800', color: '#0F172A' },
+  itemCardHeaderRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  itemLineTotal: { fontSize: 13, fontWeight: '800', color: '#0F766E' },
+  deleteItemBtn: { padding: 4 },
+  itemMetricsRow: { flexDirection: 'row', gap: 10, alignItems: 'flex-end' },
+  stepperWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 12,
+    height: 36,
+    paddingHorizontal: 4,
+  },
+  stepperBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#F1F5F9',
+  },
+  stepperBtnDisabled: { backgroundColor: '#F8FAFC' },
+  stepperValue: {
+    minWidth: 28,
+    textAlign: 'center',
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  assigneeWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  assigneeChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#FFFFFF',
+  },
+  assigneeChipActive: { borderColor: '#0F766E', backgroundColor: '#F0FDFA' },
+  assigneeChipText: { fontSize: 11, fontWeight: '600', color: '#64748B' },
+  assigneeChipTextActive: { color: '#0F766E', fontWeight: '700' },
   addItemBtn: {
     flexDirection: 'row',
     gap: 4,

@@ -16,6 +16,7 @@ import {
   Link2,
   Lock,
   LogOut,
+  Minus,
   Pencil,
   Plus,
   QrCode,
@@ -36,6 +37,7 @@ import {
   bahtToSatang,
   buildNudgeMessage,
   calculateRecurringMonthlyBill,
+  calculateSplit,
   formatThb,
   isValidPromptPayTarget,
   maskAccountDisplay,
@@ -97,6 +99,8 @@ interface DraftItem {
   name: string;
   priceBaht: string;
   quantity: number;
+  /** Participant display names assigned to this item; undefined means all selectedFriends */
+  assigneeNames?: string[];
 }
 
 interface BuilderItemDraft {
@@ -1055,6 +1059,95 @@ export function HostDashboard({
     });
   };
 
+  const resolveItemAssigneeNames = (
+    item: DraftItem,
+    friendsList: string[],
+  ): string[] => {
+    if (item.assigneeNames === undefined) return friendsList;
+    const valid = item.assigneeNames.filter((n) => friendsList.includes(n));
+    return valid.length > 0 ? valid : friendsList;
+  };
+
+  const toggleItemAssignee = (itemId: string, friendName: string) => {
+    setDraftItems((prev) =>
+      prev.map((item) => {
+        if (item.id !== itemId) return item;
+        const curr = resolveItemAssigneeNames(item, selectedFriends);
+        let next: string[];
+        if (curr.includes(friendName)) {
+          if (curr.length <= 1) return item;
+          next = curr.filter((n) => n !== friendName);
+        } else {
+          next = [...curr, friendName];
+        }
+        const isAll =
+          next.length === selectedFriends.length &&
+          selectedFriends.every((n) => next.includes(n));
+        return {
+          ...item,
+          assigneeNames: isAll ? undefined : next,
+        };
+      }),
+    );
+  };
+
+  const setItemEveryone = (itemId: string) => {
+    setDraftItems((prev) =>
+      prev.map((item) =>
+        item.id === itemId ? { ...item, assigneeNames: undefined } : item,
+      ),
+    );
+  };
+
+  const stepItemQuantity = (itemId: string, delta: number) => {
+    setDraftItems((prev) =>
+      prev.map((item) => {
+        if (item.id !== itemId) return item;
+        const nextQty = Math.max(1, (Math.trunc(item.quantity) || 1) + delta);
+        return { ...item, quantity: nextQty };
+      }),
+    );
+  };
+
+  const itemizedPreview = useMemo(() => {
+    if (billMode !== "ITEMIZED" || selectedFriends.length === 0) return null;
+    const previewParticipants = selectedFriends.map((name, idx) => ({
+      id: `preview-${idx + 1}`,
+      name,
+    }));
+    const nameToId = new Map(previewParticipants.map((p) => [p.name, p.id]));
+    const items = draftItems.map((item) => {
+      const assignedIds = resolveItemAssigneeNames(item, selectedFriends)
+        .map((n) => nameToId.get(n))
+        .filter((id): id is string => Boolean(id));
+      const unitSatang = Math.max(
+        0,
+        Math.round((Number(item.priceBaht) || 0) * 100),
+      );
+      return {
+        id: item.id,
+        name: item.name || "รายการอาหาร",
+        quantity: Math.max(1, Math.trunc(item.quantity) || 1),
+        priceSatang: unitSatang,
+        assigneeIds:
+          assignedIds.length > 0
+            ? assignedIds
+            : previewParticipants.map((p) => p.id),
+      };
+    });
+    try {
+      return calculateSplit({
+        mode: "ITEMIZED",
+        participants: previewParticipants,
+        items,
+        serviceChargePercent: scPercent,
+        vatPercent,
+      });
+    } catch {
+      return null;
+    }
+  }, [billMode, selectedFriends, draftItems, scPercent, vatPercent]);
+
   const findFriendUserIdByName = (name: string): string | undefined => {
     if (name.trim() === user.displayName.trim()) return user.id;
     const matched = friends.find(
@@ -1103,15 +1196,24 @@ export function HostDashboard({
       if (billMode === "EQUAL") {
         payload.totalSatang = bahtToSatang(totalBaht || "0");
       } else if (billMode === "ITEMIZED") {
+        const nameToId = new Map(participants.map((p) => [p.name, p.id]));
         payload.serviceChargePercent = scPercent;
         payload.vatPercent = vatPercent;
-        payload.items = draftItems.map((item) => ({
-          id: item.id,
-          name: item.name || "รายการอาหาร",
-          quantity: Math.max(1, item.quantity),
-          priceSatang: bahtToSatang(item.priceBaht || "0"),
-          assigneeIds: participants.map((p) => p.id),
-        }));
+        payload.items = draftItems.map((item) => {
+          const assignedIds = resolveItemAssigneeNames(item, selectedFriends)
+            .map((n) => nameToId.get(n))
+            .filter((id): id is string => Boolean(id));
+          return {
+            id: item.id,
+            name: item.name || "รายการอาหาร",
+            quantity: Math.max(1, Math.trunc(item.quantity) || 1),
+            priceSatang: bahtToSatang(item.priceBaht || "0"),
+            assigneeIds:
+              assignedIds.length > 0
+                ? assignedIds
+                : participants.map((p) => p.id),
+          };
+        });
       } else {
         const each = Math.round(
           bahtToSatang(totalBaht || "0") / participants.length,
@@ -2436,26 +2538,36 @@ export function HostDashboard({
                 })}
               </div>
 
-              <input
-                type="text"
-                required
-                value={billTitle}
-                onChange={(e) => setBillTitle(e.target.value)}
-                placeholder={t("create.titlePh")}
-                className="mt-3 w-full bg-transparent text-lg font-extrabold text-white placeholder:text-white/40 focus:outline-none"
-              />
+              <div className="mt-3">
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-white/55">
+                  {t("create.billTitleLabel")}
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={billTitle}
+                  onChange={(e) => setBillTitle(e.target.value)}
+                  placeholder={t("create.titlePh")}
+                  className="mt-0.5 w-full bg-transparent text-lg font-extrabold text-white placeholder:text-white/40 focus:outline-none"
+                />
+              </div>
 
             {billMode !== "ITEMIZED" && (
-              <div className="mt-3 flex items-baseline gap-1">
-                <span className="text-2xl font-black text-[#6CE052]">฿</span>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="1"
-                  value={totalBaht}
-                  onChange={(e) => setTotalBaht(e.target.value)}
-                  className="tabular-nums w-full bg-transparent text-4xl font-black text-white focus:outline-none"
-                />
+              <div className="mt-3">
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-white/55">
+                  {t("create.totalAmountLabel")}
+                </label>
+                <div className="mt-0.5 flex items-baseline gap-1">
+                  <span className="text-2xl font-black text-[#6CE052]">฿</span>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="1"
+                    value={totalBaht}
+                    onChange={(e) => setTotalBaht(e.target.value)}
+                    className="tabular-nums w-full bg-transparent text-4xl font-black text-white focus:outline-none"
+                  />
+                </div>
               </div>
             )}
 
@@ -2653,94 +2765,256 @@ export function HostDashboard({
 
             {/* Itemized Items Editor */}
             {billMode === "ITEMIZED" && (
-              <section className="rounded-[26px] border border-[#E5E8E5] bg-white p-4 shadow-xs">
-                <div className="mb-2 flex flex-wrap gap-1.5">
-                  {TAX_SC_PRESETS.map((preset) => {
-                    const active =
-                      scPercent === preset.sc && vatPercent === preset.vat;
-                    return (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        onClick={() => {
-                          setScPercent(preset.sc);
-                          setVatPercent(preset.vat);
-                        }}
-                        className={`rounded-full px-3 py-1 text-[11px] font-bold ${
-                          active
-                            ? "bg-[#141615] text-[#6CE052]"
-                            : "bg-[#F6F7F6] text-[#5A625B]"
-                        }`}
-                      >
-                        {preset.label}
-                      </button>
-                    );
-                  })}
+              <section className="space-y-3 rounded-[26px] border border-[#E5E8E5] bg-white p-4 shadow-xs">
+                <div>
+                  <label className="mb-1.5 block text-[11px] font-extrabold text-[#5A625B]">
+                    {t("create.taxPresetLabel")}
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {TAX_SC_PRESETS.map((preset) => {
+                      const active =
+                        scPercent === preset.sc && vatPercent === preset.vat;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => {
+                            setScPercent(preset.sc);
+                            setVatPercent(preset.vat);
+                          }}
+                          className={`rounded-full px-3 py-1 text-[11px] font-bold transition ${
+                            active
+                              ? "bg-[#141615] text-[#6CE052]"
+                              : "bg-[#F6F7F6] text-[#5A625B] hover:bg-[#ECEFEC]"
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
-                <div className="space-y-2">
-                  {draftItems.map((item, idx) => (
-                    <div key={item.id} className="flex gap-2">
-                      <input
-                        type="text"
-                        value={item.name}
-                        onChange={(e) =>
-                          setDraftItems((prev) =>
-                            prev.map((d, i) =>
-                              i === idx ? { ...d, name: e.target.value } : d,
-                            ),
-                          )
-                        }
-                        placeholder={locale === "en" ? "Item name" : "ชื่อเมนู"}
-                        className="flex-1 rounded-xl border border-[#E5E8E5] px-3 py-2 text-xs"
-                      />
-                      <input
-                        type="number"
-                        min="1"
-                        value={item.quantity}
-                        onChange={(e) =>
-                          setDraftItems((prev) =>
-                            prev.map((d, i) =>
-                              i === idx
-                                ? { ...d, quantity: Number(e.target.value) }
-                                : d,
-                            ),
-                          )
-                        }
-                        className="w-14 rounded-xl border border-[#E5E8E5] px-2 py-2 text-xs"
-                      />
-                      <input
-                        type="number"
-                        step="0.01"
-                        value={item.priceBaht}
-                        onChange={(e) =>
-                          setDraftItems((prev) =>
-                            prev.map((d, i) =>
-                              i === idx
-                                ? { ...d, priceBaht: e.target.value }
-                                : d,
-                            ),
-                          )
-                        }
-                        placeholder="฿"
-                        className="w-20 rounded-xl border border-[#E5E8E5] px-2 py-2 text-xs"
-                      />
-                      {draftItems.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setDraftItems((prev) =>
-                              prev.filter((_, i) => i !== idx),
-                            )
-                          }
-                          aria-label="Remove item"
-                          className="rounded-xl p-2 text-rose-500 hover:bg-rose-50"
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      )}
-                    </div>
-                  ))}
+                <div className="space-y-3">
+                  {draftItems.map((item, idx) => {
+                    const qty = Math.max(1, Math.trunc(item.quantity) || 1);
+                    const lineTotalSatang =
+                      Math.round(Math.max(0, Number(item.priceBaht) || 0) * 100) *
+                      qty;
+                    const assignedNames = resolveItemAssigneeNames(
+                      item,
+                      selectedFriends,
+                    );
+                    const isEveryone =
+                      item.assigneeNames === undefined ||
+                      (assignedNames.length === selectedFriends.length &&
+                        selectedFriends.every((n) => assignedNames.includes(n)));
+
+                    return (
+                      <div
+                        key={item.id}
+                        className="space-y-3 rounded-2xl border border-[#E5E8E5] bg-[#F6F7F6]/70 p-3.5"
+                      >
+                        {/* Card header */}
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-extrabold text-[#141615]">
+                            {locale === "en"
+                              ? `Item #${idx + 1}`
+                              : `เมนูที่ ${idx + 1}`}
+                          </span>
+                          <div className="flex items-center gap-2">
+                            <span className="tabular-nums rounded-full bg-white px-2.5 py-0.5 text-[11px] font-extrabold text-[#228B2E] ring-1 ring-[#E5E8E5]">
+                              {t("create.itemSubtotal")}:{" "}
+                              {formatThb(lineTotalSatang)}
+                            </span>
+                            {draftItems.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setDraftItems((prev) =>
+                                    prev.filter((_, i) => i !== idx),
+                                  )
+                                }
+                                aria-label="Remove item"
+                                className="rounded-lg p-1 text-rose-500 transition hover:bg-rose-50"
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Field 1: Item Name */}
+                        <div>
+                          <label className="mb-1 block text-[11px] font-bold text-[#5A625B]">
+                            {t("create.itemNameLabel")}
+                          </label>
+                          <input
+                            type="text"
+                            value={item.name}
+                            onChange={(e) =>
+                              setDraftItems((prev) =>
+                                prev.map((d, i) =>
+                                  i === idx ? { ...d, name: e.target.value } : d,
+                                ),
+                              )
+                            }
+                            placeholder={
+                              locale === "en"
+                                ? "e.g. Sliced Pork, Water"
+                                : "เช่น ชุดหมูสไลซ์, น้ำเปล่า"
+                            }
+                            className="w-full rounded-xl border border-[#E5E8E5] bg-white px-3 py-2 text-xs font-semibold text-[#141615] placeholder:text-[#9AA39B] focus:border-[#2EA63A] focus:outline-none"
+                          />
+                        </div>
+
+                        {/* Field 2 & 3: Unit Price & Quantity Stepper */}
+                        <div className="grid grid-cols-2 gap-2.5">
+                          <div>
+                            <label className="mb-1 block text-[11px] font-bold text-[#5A625B]">
+                              {t("create.itemPriceLabel")}
+                            </label>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              inputMode="decimal"
+                              value={item.priceBaht}
+                              onChange={(e) =>
+                                setDraftItems((prev) =>
+                                  prev.map((d, i) =>
+                                    i === idx
+                                      ? { ...d, priceBaht: e.target.value }
+                                      : d,
+                                  ),
+                                )
+                              }
+                              placeholder="0.00"
+                              className="tabular-nums w-full rounded-xl border border-[#E5E8E5] bg-white px-3 py-2 text-xs font-bold text-[#141615] focus:border-[#2EA63A] focus:outline-none"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="mb-1 block text-[11px] font-bold text-[#5A625B]">
+                              {t("create.itemQtyLabel")}
+                            </label>
+                            <div className="flex h-[34px] items-center overflow-hidden rounded-xl border border-[#E5E8E5] bg-white">
+                              <button
+                                type="button"
+                                disabled={qty <= 1}
+                                onClick={() => stepItemQuantity(item.id, -1)}
+                                aria-label="Decrease quantity"
+                                className="flex h-full w-9 shrink-0 items-center justify-center text-[#141615] transition hover:bg-[#F6F7F6] disabled:cursor-not-allowed disabled:opacity-35"
+                              >
+                                <Minus size={14} />
+                              </button>
+                              <input
+                                type="number"
+                                min="1"
+                                inputMode="numeric"
+                                value={qty}
+                                onChange={(e) => {
+                                  const parsed = Math.max(
+                                    1,
+                                    parseInt(e.target.value, 10) || 1,
+                                  );
+                                  setDraftItems((prev) =>
+                                    prev.map((d, i) =>
+                                      i === idx
+                                        ? { ...d, quantity: parsed }
+                                        : d,
+                                    ),
+                                  );
+                                }}
+                                className="tabular-nums w-full min-w-0 bg-transparent text-center text-xs font-extrabold text-[#141615] focus:outline-none"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => stepItemQuantity(item.id, 1)}
+                                aria-label="Increase quantity"
+                                className="flex h-full w-9 shrink-0 items-center justify-center text-[#141615] transition hover:bg-[#F6F7F6]"
+                              >
+                                <Plus size={14} />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Field 4: Per-Item Assignees (Multi-Select) */}
+                        <div>
+                          <div className="mb-1.5 flex items-center justify-between gap-2">
+                            <label className="text-[11px] font-bold text-[#5A625B]">
+                              {t("create.itemAssigneesLabel")}
+                            </label>
+                            <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-extrabold text-[#228B2E] ring-1 ring-[#E5E8E5]">
+                              {isEveryone
+                                ? t("create.itemEveryone")
+                                : `${assignedNames.length}/${selectedFriends.length}`}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setItemEveryone(item.id)}
+                              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-extrabold transition ${
+                                isEveryone
+                                  ? "bg-[#141615] text-[#6CE052]"
+                                  : "border border-[#E5E8E5] bg-white text-[#5A625B] hover:bg-[#F6F7F6]"
+                              }`}
+                            >
+                              {isEveryone && <Check size={11} strokeWidth={3} />}
+                              <span>{t("create.itemEveryone")}</span>
+                            </button>
+
+                            {selectedFriends.map((friendName) => {
+                              const isAssigned =
+                                !isEveryone && assignedNames.includes(friendName);
+                              const customColor =
+                                friendColorMap.get(friendName);
+                              return (
+                                <button
+                                  key={friendName}
+                                  type="button"
+                                  onClick={() =>
+                                    toggleItemAssignee(item.id, friendName)
+                                  }
+                                  className={`inline-flex items-center gap-1.5 rounded-full py-1 pl-1 pr-2.5 text-[11px] font-bold transition ${
+                                    isAssigned
+                                      ? "border border-[#2EA63A] bg-[#EAF9E6] text-[#141615]"
+                                      : "border border-[#E5E8E5] bg-white text-[#5A625B] hover:bg-[#F6F7F6]"
+                                  }`}
+                                >
+                                  <span
+                                    style={
+                                      customColor
+                                        ? { backgroundColor: customColor }
+                                        : undefined
+                                    }
+                                    className={`flex h-4 w-4 items-center justify-center rounded-full text-[9px] font-black text-white ${
+                                      customColor ? "" : "bg-[#141615]"
+                                    }`}
+                                  >
+                                    {getAvatarInitial(friendName)}
+                                  </span>
+                                  <span className="max-w-[90px] truncate">
+                                    {friendName}
+                                  </span>
+                                  {isAssigned && (
+                                    <Check
+                                      size={11}
+                                      strokeWidth={3}
+                                      className="text-[#228B2E]"
+                                    />
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+
                   <button
                     type="button"
                     onClick={() =>
@@ -2754,11 +3028,40 @@ export function HostDashboard({
                         },
                       ])
                     }
-                    className="text-xs font-extrabold text-[#2EA63A]"
+                    className="flex w-full items-center justify-center gap-1.5 rounded-2xl border border-dashed border-[#2EA63A]/50 bg-[#EAF9E6]/60 py-2.5 text-xs font-extrabold text-[#228B2E] transition hover:bg-[#EAF9E6]"
                   >
                     {t("create.addItem")}
                   </button>
                 </div>
+
+                {/* Live Per-Person Split Preview */}
+                {itemizedPreview && (
+                  <div className="rounded-2xl border border-[#E5E8E5] bg-[#141615] p-3.5 text-white">
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-extrabold text-white/80">
+                        {t("create.itemPreviewTitle")}
+                      </span>
+                      <span className="tabular-nums text-sm font-black text-[#6CE052]">
+                        {formatThb(itemizedPreview.grandTotalSatang)}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                      {itemizedPreview.shares.map((share) => (
+                        <div
+                          key={share.participantId}
+                          className="flex items-center justify-between gap-2 rounded-xl bg-white/10 px-2.5 py-1.5 text-[11px]"
+                        >
+                          <span className="truncate font-bold text-white/85">
+                            {share.name}
+                          </span>
+                          <span className="tabular-nums shrink-0 font-extrabold text-[#6CE052]">
+                            {formatThb(share.totalSatang)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </section>
             )}
 
